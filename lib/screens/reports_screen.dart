@@ -381,7 +381,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               ..._barberTotals.entries.map((e) {
                 final prodCom = _barberProductCommissions[e.key] ?? 0;
                 final servCom = _barberServiceCommissions[e.key] ?? 0;
-                return _cuadRow('${e.key}  •  Com. Prod. ${SettingsService.formatCurrency(prodCom)}  •  Com. Serv. ${SettingsService.formatCurrency(servCom)}', SettingsService.formatCurrency(e.value));
+                return _cuadRow('${e.key}: ${SettingsService.formatCurrency(e.value)}  •  Com. Prod. ${SettingsService.formatCurrency(prodCom)}  •  Com. Serv. ${SettingsService.formatCurrency(servCom)}', '');
               }),
               _cuadRow('Comisiones Servicios (50%):', SettingsService.formatCurrency(_totalServiceCommissions)),
               _cuadRow('Comisiones Productos (\$ fijo):', SettingsService.formatCurrency(_totalProductCommissions)),
@@ -504,8 +504,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
       } catch (_) {
         fecha = _selectedDate;
       }
-      final rawId = (tr['id'] ?? '').toString();
-      final folio = rawId.length > 6 ? rawId.substring(rawId.length - 6).toUpperCase() : rawId.toUpperCase();
+      // FOLIO REAL: viene de transactions.folio (ej. 1283), NO del id.
+      // Antes se usaba el id recortado (ej. 209023) y no coincidia con Historial / ticket.
+      // Solo si la venta vieja no tiene folio se cae al id recortado.
+      final folioRaw = (tr['folio'] ?? '').toString().trim();
+      final String folio;
+      if (folioRaw.isNotEmpty) {
+        folio = folioRaw;
+      } else {
+        final rawId = (tr['id'] ?? '').toString();
+        folio = rawId.length > 6 ? rawId.substring(rawId.length - 6).toUpperCase() : rawId.toUpperCase();
+      }
       rows.add({
         'fecha': fecha,
         'folio': folio,
@@ -513,7 +522,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
         'monto': montoBarbero,
       });
     }
-    rows.sort((a, b) => (a['fecha'] as DateTime).compareTo(b['fecha'] as DateTime));
+    rows.sort((a, b) {
+      final c = (a['fecha'] as DateTime).compareTo(b['fecha'] as DateTime);
+      if (c != 0) return c;
+      final fa = int.tryParse(a['folio'].toString()) ?? 0;
+      final fb = int.tryParse(b['folio'].toString()) ?? 0;
+      return fa.compareTo(fb);
+    });
     return rows;
   }
 

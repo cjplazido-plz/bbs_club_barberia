@@ -11,7 +11,7 @@ import 'package:printing/printing.dart';
 // Una propina es 100% del barbero, NO va al 50% de comisiones.
 // Fuente: transaction_items donde service_name == 'Propina' (o service_id == 'propina')
 // Pago: se guarda en tips_paid + cash_movements (salida 'Pago propina'), igual que comisiones.
-// Si el barbero pide pago antes de la semana, Patricio elige periodo Personalizado y paga ese rango.
+// FILTROS: Hoy / Esta Semana (Lunes a Domingo completo) / Este Mes (1 al ultimo dia). Sin Personalizado.
 class TipsScreen extends StatefulWidget {
   @override
   State<TipsScreen> createState() => _TipsScreenState();
@@ -20,7 +20,7 @@ class TipsScreen extends StatefulWidget {
 class _TipsScreenState extends State<TipsScreen> {
   bool _isLoading = true;
   DateTime _startDate = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
-  DateTime _endDate = DateTime.now();
+  DateTime _endDate = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
   List<Map<String, dynamic>> _tipsPerBarber = [];
   List<Map<String, dynamic>> _detail = [];
   double _totalTips = 0;
@@ -150,24 +150,28 @@ class _TipsScreenState extends State<TipsScreen> {
     }
   }
 
-  Future<void> _pickDate(bool isStart) async {
-    final picked = await showDatePicker(context: context, initialDate: isStart ? _startDate : _endDate, firstDate: DateTime(2024), lastDate: DateTime.now().add(const Duration(days: 1)), helpText: isStart ? 'Fecha inicio' : 'Fecha fin');
-    if (picked != null) {
-      setState(() {
-        if (isStart) _startDate = picked; else _endDate = picked;
-        _activeQuickFilter = 'custom';
-      });
-      _loadTips();
-    }
-  }
-
+  // FILTROS ARREGLADOS: semana y mes son periodos COMPLETOS, no hasta hoy.
+  // Antes: Semana = Lunes hasta hoy (ej. 30/11-01/12), Mes = 1 hasta hoy (ej. 01/12-01/12).
+  // Ahora: Semana = Lunes 00:00 a Domingo 00:00, Mes = 1 a ultimo dia del mes.
+  // Sin Personalizado: Desde/Hasta son solo lectura, no se tocan.
   void _setQuick(String key) {
     final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
     setState(() {
       _activeQuickFilter = key;
-      if (key == 'today') { _startDate = DateTime(now.year, now.month, now.day); _endDate = now; }
-      if (key == 'week') { _startDate = now.subtract(Duration(days: now.weekday - 1)); _endDate = now; }
-      if (key == 'month') { _startDate = DateTime(now.year, now.month, 1); _endDate = now; }
+      if (key == 'today') {
+        _startDate = today;
+        _endDate = today;
+      }
+      if (key == 'week') {
+        final monday = today.subtract(Duration(days: today.weekday - 1)); // Lunes 00:00
+        _startDate = monday;
+        _endDate = monday.add(const Duration(days: 6)); // Domingo
+      }
+      if (key == 'month') {
+        _startDate = DateTime(now.year, now.month, 1);
+        _endDate = DateTime(now.year, now.month + 1, 1).subtract(const Duration(days: 1)); // ultimo dia del mes
+      }
     });
     _loadTips();
   }
@@ -351,13 +355,13 @@ class _TipsScreenState extends State<TipsScreen> {
           const Text('Filtros', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
           const SizedBox(height: 8),
           Wrap(spacing: 8, children: [
-            _chip('Hoy', 'today'), _chip('Esta Semana', 'week'), _chip('Este Mes', 'month'), _chip('Personalizado', 'custom'),
+            _chip('Hoy', 'today'), _chip('Esta Semana', 'week'), _chip('Este Mes', 'month'),
           ]),
           const SizedBox(height: 10),
           Row(children: [
-            Expanded(child: InkWell(onTap: () => _pickDate(true), child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(10)), child: Text('Desde: ${DateFormat('dd/MM/yyyy').format(_startDate)}', style: const TextStyle(color: Colors.white, fontSize: 12))))),
+            Expanded(child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(10)), child: Text('Desde: ${DateFormat('dd/MM/yyyy').format(_startDate)}', style: const TextStyle(color: Colors.white, fontSize: 12)))),
             const SizedBox(width: 8),
-            Expanded(child: InkWell(onTap: () => _pickDate(false), child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(10)), child: Text('Hasta: ${DateFormat('dd/MM/yyyy').format(_endDate)}', style: const TextStyle(color: Colors.white, fontSize: 12))))),
+            Expanded(child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(10)), child: Text('Hasta: ${DateFormat('dd/MM/yyyy').format(_endDate)}', style: const TextStyle(color: Colors.white, fontSize: 12)))),
           ]),
           const SizedBox(height: 10),
           Row(children: [
@@ -403,7 +407,7 @@ class _TipsScreenState extends State<TipsScreen> {
         const SizedBox(height: 8),
         Container(decoration: BoxDecoration(color: const Color(0xFF141414), borderRadius: BorderRadius.circular(14)), child: _filteredDetail.isEmpty ? const Padding(padding: EdgeInsets.all(16), child: Text('Sin detalle en este filtro.', style: TextStyle(color: Colors.white54))) : Column(children: _filteredDetail.map((d) => ListTile(leading: CircleAvatar(backgroundColor: gold.withOpacity(0.15), child: Icon(Icons.monetization_on, color: gold, size: 16)), title: Text(d['barber_name'], style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)), subtitle: Text('Folio ${d['folio']} • ${d['created_at'].toString().isNotEmpty ? DateFormat('dd/MM/yyyy HH:mm').format(DateTime.tryParse(d['created_at'].toString()) ?? DateTime.now()) : ''}', style: const TextStyle(color: Colors.white54, fontSize: 11)), trailing: Text(SettingsService.formatCurrency(d['amount'] as double), style: TextStyle(color: gold, fontWeight: FontWeight.bold, fontSize: 13)))).toList())),
         const SizedBox(height: 12),
-        const Text('Tip: Para pagar semanal, elige Esta Semana y paga por barbero. Si un barbero lo pide antes, elige Personalizado con el rango desde el último pago hasta hoy y paga solo ese rango.', style: TextStyle(color: Colors.white38, fontSize: 11)),
+        const Text('Tip: Para pagar semanal, elige Esta Semana (Lunes a Domingo) y paga por barbero. Si un barbero lo pide antes, elige Hoy y paga solo lo de hoy.', style: TextStyle(color: Colors.white38, fontSize: 11)),
       ])),
     );
   }
