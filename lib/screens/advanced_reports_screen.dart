@@ -40,6 +40,26 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
   double _totalServiceCommissions = 0;
   double _totalProductCommissions = 0;
   double _salesSinPropina = 0;
+  // SEPARADO: Cierre de Caja por Fechas NO es Reporte de Ventas. Es cuadre de caja.
+  // Reporte de Ventas (PDF A4) = que se vendio. Cierre (ticket 80mm) = que plata hay en caja.
+  List<Map<String, dynamic>> _cierreMovimientos = [];
+  double _cierreFondoInicial = 0;
+  double _cierreGastos = 0;
+  double _cierreSalidaEfectivo = 0;
+  double _cierreContado = 0;
+  double _cierreTotalChange = 0;
+  double _cierreMixedCash = 0;
+  Map<String, double> _cierrePaymentAmounts = {};
+  Map<String, int> _cierrePaymentCounts = {};
+  Map<String, double> _cierreBarberTotals = {};
+  Map<String, double> _cierreBarberTips = {};
+  Map<String, double> _cierreBarberServCom = {};
+  Map<String, double> _cierreBarberProdCom = {};
+  double get _cierreCashAmount => _cierrePaymentAmounts['cash'] ?? 0;
+  double get _cierreEntradasEfectivo => _cierreMovimientos.where((m) => m['tipo'] == 'entrada' && m['metodo'] == 'cash' && (m['afecta_caja'] == true)).fold(0.0, (s, m) => s + ((m['monto'] as num).toDouble()));
+  double get _cierreSalidasEfectivo => _cierreMovimientos.where((m) => m['tipo'] == 'salida' && m['metodo'] == 'cash' && (m['afecta_caja'] == true)).fold(0.0, (s, m) => s + ((m['monto'] as num).toDouble()));
+  double get _cierreEfectivoEsperado => _cierreFondoInicial + _cierreCashAmount + _cierreMixedCash + _cierreEntradasEfectivo - _cierreTotalChange - _cierreGastos - _cierreSalidaEfectivo - _cierreSalidasEfectivo;
+  double get _cierreDiferencia => _cierreContado - _cierreEfectivoEsperado;
   
   List<Map<String, dynamic>> _paymentMethods = [];
   List<Map<String, dynamic>> _topServices = [];
@@ -230,47 +250,258 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
     }
   }
 
-  void _showCierrePorFechasDialog() {
-    if (!RolePermissions.isAdmin(currentUserRole)) return;
+  // SEPARADO: Carga datos de caja para el periodo. No usa los totales de ventas solos.
+  // Lee cash_movements y transaction_payments (mixto) para saber cuanto efectivo real hay.
+  Future<void> _loadCierreData() async {
+    final startStr = _startDate.toIso8601String();
+    final endStr = _endDate.add(const Duration(days: 1)).toIso8601String();
+    try {
+      // Movimientos de caja del periodo
+      final movRes = await Supabase.instance.client.from('cash_movements').select('*').gte('created_at', startStr).lt('created_at', endStr).order('created_at');
+      _cierreMovimientos = List<Map<String, dynamic>>.from(movRes).map((m) => {
+        'tipo': (m['tipo'] ?? m['type'] ?? 'salida').toString(),
+        'categoria': (m['categoria'] ?? m['category'] ?? 'Otros').toString(),
+        'monto': ((m['monto'] ?? m['amount'] ?? 0) as num).toDouble(),
+        'metodo': (m['metodo'] ?? m['payment_method'] ?? 'cash').toString(),
+        'folio': (m['folio'] ?? m['referencia'] ?? '').toString(),
+        'motivo': (m['motivo'] ?? '').toString(),
+        'afecta_caja': (m['afecta_caja'] ?? true) as bool,
+      }).toList();
+    } catch (_) {
+      _cierreMovimientos = [];
+    }
+    // Pagos por metodo desde las ventas ya cargadas + desglose mixto + vuelto + por barbero
+    _cierrePaymentAmounts = {};
+    _cierrePaymentCounts = {};
+    _cierreTotalChange = 0;
+    _cierreMixedCash = 0;
+    _cierreBarberTotals = {};
+    _cierreBarberTips = {};
+    _cierreBarberServCom = {};
+    _cierreBarberProdCom = {};
+    final mixedIds = <dynamic>[];
+    for (final tr in _allTransactions) {
+      final method = (tr['payment_method'] ?? 'cash').toString();
+      final total = (tr['total'] as num?)?.toDouble() ?? 0;
+      _cierrePaymentAmounts[method] = (_cierrePaymentAmounts[method] ?? 0) + total;
+      _cierrePaymentCounts[method] = (_cierrePaymentCounts[method] ?? 0) + 1;
+      _cierreTotalChange += (tr['change_amount'] as num?)?.toDouble() ?? 0;
+      if (method == 'mixed' || method == 'mixto') mixedIds.add(tr['id']);
+      final items = List<Map<String, dynamic>>.from(tr['transaction_items'] ?? []);
+      for (final it in items) {
+        final sName = (it['service_name'] ?? '').toString().toLowerCase().trim();
+        final sId = (it['service_id'] ?? '').toString().toLowerCase().trim();
+        final isTip = sName == 'propina' || sId == 'propina';
+        final qty = (it['quantity'] as num?)?.toInt() ?? 1;
+        final price = (it['price_at_moment'] as num?)?.toDouble() ?? 0;
+        final barber = (it['barber_name'] ?? tr['barber_name'] ?? 'Sin barbero').toString();
+        if (isTip) {
+          _cierreBarberTips[barber] = (_cierreBarberTips[barber] ?? 0) + price * qty;
+          continue;
+        }
+        _cierreBarberTotals[barber] = (_cierreBarberTotals[barber] ?? 0) + price * qty;
+        final type = (it['item_type'] ?? 'service').toString().toLowerCase().trim();
+        final isProd = type == 'product' || (type != 'service' && it['product_name'] != null);
+        final stored = (it['commission_earned'] as num?)?.toDouble() ?? 0;
+        if (isProd) {
+          _cierreBarberProdCom[barber] = (_cierreBarberProdCom[barber] ?? 0) + stored;
+        } else {
+          final exp = price * qty * 0.5;
+          final comm = (qty > 1 && stored < exp * 0.9) ? exp : stored;
+          _cierreBarberServCom[barber] = (_cierreBarberServCom[barber] ?? 0) + comm;
+        }
+      }
+    }
+    if (mixedIds.isNotEmpty) {
+      try {
+        final payRes = await Supabase.instance.client.from('transaction_payments').select('payment_method, amount').inFilter('transaction_id', mixedIds);
+        for (final pr in List<Map<String, dynamic>>.from(payRes)) {
+          if ((pr['payment_method'] ?? '').toString() == 'cash') {
+            _cierreMixedCash += (pr['amount'] as num?)?.toDouble() ?? 0;
+          }
+        }
+      } catch (_) {}
+    }
+  }
 
+  // SEPARADO: Cierre de Caja por Fechas = cuadre, NO es el PDF de ventas.
+  // El PDF (boton PDF en AppBar) sigue siendo Reporte de Ventas A4.
+  // El Cierre muestra efectivo real y permite escribir Fondo, Gastos, Salida y Contado.
+  void _showCierrePorFechasDialog() async {
+    if (!RolePermissions.isAdmin(currentUserRole)) return;
+    await _loadCierreData();
+    if (!mounted) return;
+    final fondoCtrl = TextEditingController(text: _cierreFondoInicial.toStringAsFixed(0));
+    final gastosCtrl = TextEditingController(text: _cierreGastos.toStringAsFixed(0));
+    final salidaCtrl = TextEditingController(text: _cierreSalidaEfectivo.toStringAsFixed(0));
+    final contadoCtrl = TextEditingController(text: _cierreContado.toStringAsFixed(0));
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF141414),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('🔒 Cierre de Caja por Fechas', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Período: ${DateFormat('dd/MM/yyyy').format(_startDate)} - ${DateFormat('dd/MM/yyyy').format(_endDate)}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-              const Divider(color: Colors.white10),
-              _buildCierreRow('Ventas Totales', SettingsService.formatCurrency(_totalSales), isBold: true),
-              _buildCierreRow('Propinas (incluidas en total)', SettingsService.formatCurrency(_totalTips)),
-              _buildCierreRow('Ventas sin propina', SettingsService.formatCurrency(_salesSinPropina)),
-              _buildCierreRow('Transacciones', '${_totalTransactions.toInt()}'),
-              _buildCierreRow('Ticket Promedio', SettingsService.formatCurrency(_averageTicket)),
-              const Divider(color: Colors.white10),
-              _buildCierreRow('Comisiones Servicios (50%)', SettingsService.formatCurrency(_totalServiceCommissions)),
-              _buildCierreRow('Comisiones Productos (\$ fijo)', SettingsService.formatCurrency(_totalProductCommissions)),
-              _buildCierreRow('Comisiones Generadas', SettingsService.formatCurrency(_totalCommissions), isRed: true),
-              _buildCierreRow('Total a pagar a barberos (Com. + Propinas)', SettingsService.formatCurrency(_totalCommissions + _totalTips), isBold: true),
-              _buildCierreRow('Ganancia Neta', SettingsService.formatCurrency(_netProfit), isGreen: true, isBold: true),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx2, setSt) {
+          void recalc() {
+            _cierreFondoInicial = double.tryParse(fondoCtrl.text) ?? 0;
+            _cierreGastos = double.tryParse(gastosCtrl.text) ?? 0;
+            _cierreSalidaEfectivo = double.tryParse(salidaCtrl.text) ?? 0;
+            _cierreContado = double.tryParse(contadoCtrl.text) ?? 0;
+          }
+          return AlertDialog(
+            backgroundColor: const Color(0xFF141414),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: const Text('Cierre de Caja por Fechas', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Periodo: ${DateFormat('dd/MM/yyyy').format(_startDate)} - ${DateFormat('dd/MM/yyyy').format(_endDate)}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                  const Divider(color: Colors.white10),
+                  const Text('VENTAS (referencia)', style: TextStyle(color: Color(0xFFFBBF24), fontSize: 11, fontWeight: FontWeight.bold)),
+                  _buildCierreRow('Ventas Totales', SettingsService.formatCurrency(_totalSales), isBold: true),
+                  _buildCierreRow('Propinas', SettingsService.formatCurrency(_totalTips)),
+                  _buildCierreRow('Ventas sin propina', SettingsService.formatCurrency(_salesSinPropina)),
+                  _buildCierreRow('Transacciones', '${_totalTransactions.toInt()}'),
+                  const Divider(color: Colors.white10),
+                  const Text('POR METODO DE PAGO - solo efectivo va a caja', style: TextStyle(color: Color(0xFFFBBF24), fontSize: 11, fontWeight: FontWeight.bold)),
+                  ..._cierrePaymentAmounts.entries.map((e) => _buildCierreRow('${_formatMethod(e.key)} (${_cierrePaymentCounts[e.key] ?? 0})', SettingsService.formatCurrency(e.value))),
+                  if (_cierreMixedCash > 0) _buildCierreRow('Mixto - parte en efectivo', SettingsService.formatCurrency(_cierreMixedCash)),
+                  _buildCierreRow('Vuelto entregado', SettingsService.formatCurrency(_cierreTotalChange)),
+                  const Divider(color: Colors.white10),
+                  const Text('CAJA - escribe los valores para cuadrar', style: TextStyle(color: Color(0xFFFBBF24), fontSize: 11, fontWeight: FontWeight.bold)),
+                  _buildCierreInput('Fondo inicial', fondoCtrl, () { recalc(); setSt(() {}); }),
+                  _buildCierreInput('Gastos / retiros', gastosCtrl, () { recalc(); setSt(() {}); }),
+                  _buildCierreInput('Efectivo que SALE (retiro/entrega)', salidaCtrl, () { recalc(); setSt(() {}); }),
+                  _buildCierreInput('Efectivo contado', contadoCtrl, () { recalc(); setSt(() {}); }),
+                  if (_cierreMovimientos.isNotEmpty) ...[
+                    const Divider(color: Colors.white10),
+                    const Text('MOVIMIENTOS DE CAJA', style: TextStyle(color: Color(0xFFFBBF24), fontSize: 11, fontWeight: FontWeight.bold)),
+                    ..._cierreMovimientos.map((m) => _buildCierreRow('${m['tipo'] == 'entrada' ? '+' : '-'} ${m['categoria']} ${m['folio']}', SettingsService.formatCurrency((m['monto'] as num).toDouble()))),
+                    _buildCierreRow('Entradas en efectivo', SettingsService.formatCurrency(_cierreEntradasEfectivo)),
+                    _buildCierreRow('Salidas en efectivo', SettingsService.formatCurrency(_cierreSalidasEfectivo)),
+                  ],
+                  const Divider(color: Colors.white10),
+                  _buildCierreRow('EFECTIVO ESPERADO', SettingsService.formatCurrency(_cierreEfectivoEsperado), isBold: true, isGreen: true),
+                  _buildCierreRow('Diferencia (contado - esperado)', SettingsService.formatCurrency(_cierreDiferencia), isBold: true),
+                  _buildCierreRow(_cierreDiferencia.abs() < 0.5 ? 'CUADRA' : (_cierreDiferencia > 0 ? 'Sobra' : 'Falta'), '', isBold: true),
+                  const Divider(color: Colors.white10),
+                  const Text('A PAGAR A BARBEROS', style: TextStyle(color: Color(0xFFFBBF24), fontSize: 11, fontWeight: FontWeight.bold)),
+                  _buildCierreRow('Comisiones Servicios (50%)', SettingsService.formatCurrency(_totalServiceCommissions)),
+                  _buildCierreRow('Comisiones Productos (\$ fijo)', SettingsService.formatCurrency(_totalProductCommissions)),
+                  _buildCierreRow('Comisiones totales', SettingsService.formatCurrency(_totalCommissions)),
+                  _buildCierreRow('Total a pagar (Com. + Propinas)', SettingsService.formatCurrency(_totalCommissions + _totalTips), isBold: true),
+                  _buildCierreRow('Ganancia Neta (sin propina - comisiones)', SettingsService.formatCurrency(_netProfit), isGreen: true, isBold: true),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cerrar', style: TextStyle(color: Colors.grey))),
+              ElevatedButton.icon(
+                onPressed: () { recalc(); Navigator.pop(ctx); _printCierreTicket(); },
+                icon: const Icon(Icons.print_rounded, size: 16),
+                label: const Text('Imprimir Cierre'),
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white),
+              ),
             ],
-          ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildCierreInput(String label, TextEditingController ctrl, VoidCallback onChanged) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: TextField(
+        controller: ctrl,
+        keyboardType: TextInputType.number,
+        style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+        decoration: InputDecoration(
+          labelText: label,
+          labelStyle: const TextStyle(color: Colors.white54, fontSize: 12),
+          filled: true,
+          fillColor: const Color(0xFF0A0A0A),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cerrar', style: TextStyle(color: Colors.grey))),
-          ElevatedButton.icon(
-            onPressed: () { Navigator.pop(ctx); _exportToPDF(); },
-            icon: const Icon(Icons.picture_as_pdf, size: 16),
-            label: const Text('Exportar Cierre a PDF'),
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD4AF37), foregroundColor: Colors.black),
-          ),
+        onChanged: (_) => onChanged(),
+      ),
+    );
+  }
+
+  // Ticket 80mm del Cierre - SOLO NEGRO, sin grises, para que no salga borroso.
+  pw.Widget _cierreTicketRow(String label, String value, {bool bold = false}) {
+    return pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(vertical: 1),
+      child: pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Expanded(child: pw.Text(label, style: pw.TextStyle(fontSize: 10, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal, color: PdfColors.black))),
+          pw.SizedBox(width: 4),
+          pw.Text(value, style: pw.TextStyle(fontSize: 10, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal, color: PdfColors.black)),
         ],
       ),
     );
+  }
+
+  Future<void> _printCierreTicket() async {
+    final pdf = pw.Document();
+    final periodStr = "${DateFormat('dd/MM/yyyy').format(_startDate)} - ${DateFormat('dd/MM/yyyy').format(_endDate)}";
+    pdf.addPage(pw.Page(
+      pageFormat: const PdfPageFormat(80 * PdfPageFormat.mm, double.infinity, marginLeft: 2 * PdfPageFormat.mm, marginRight: 2 * PdfPageFormat.mm, marginTop: 3 * PdfPageFormat.mm, marginBottom: 3 * PdfPageFormat.mm),
+      build: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.center, children: [
+        pw.Text((SettingsService.shopName.isNotEmpty ? SettingsService.shopName : 'BBS CLUB').toUpperCase(), style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold, color: PdfColors.black), textAlign: pw.TextAlign.center),
+        pw.Text('CIERRE DE CAJA POR FECHAS', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColors.black), textAlign: pw.TextAlign.center),
+        pw.Text('Periodo: $periodStr', style: const pw.TextStyle(fontSize: 10, color: PdfColors.black)),
+        pw.Text('Generado: ${DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now())}', style: const pw.TextStyle(fontSize: 10, color: PdfColors.black)),
+        pw.Divider(thickness: 1, color: PdfColors.black, borderStyle: pw.BorderStyle.dashed),
+        _cierreTicketRow('Ventas Totales:', SettingsService.formatCurrency(_totalSales), bold: true),
+        _cierreTicketRow('Propinas:', SettingsService.formatCurrency(_totalTips)),
+        _cierreTicketRow('Ventas sin propina:', SettingsService.formatCurrency(_salesSinPropina)),
+        _cierreTicketRow('Transacciones:', '${_totalTransactions.toInt()}'),
+        pw.Divider(thickness: 1, color: PdfColors.black, borderStyle: pw.BorderStyle.dashed),
+        pw.Text('POR METODO DE PAGO', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
+        ..._cierrePaymentAmounts.entries.map((e) => _cierreTicketRow('${_formatMethod(e.key)} (${_cierrePaymentCounts[e.key] ?? 0})', SettingsService.formatCurrency(e.value))),
+        if (_cierreMixedCash > 0) _cierreTicketRow('Mixto - efectivo:', SettingsService.formatCurrency(_cierreMixedCash)),
+        _cierreTicketRow('Vuelto entregado:', SettingsService.formatCurrency(_cierreTotalChange)),
+        pw.Divider(thickness: 1, color: PdfColors.black, borderStyle: pw.BorderStyle.dashed),
+        pw.Text('POR BARBERO', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
+        ..._cierreBarberTotals.entries.map((e) {
+          final tips = _cierreBarberTips[e.key] ?? 0;
+          final prod = _cierreBarberProdCom[e.key] ?? 0;
+          final serv = _cierreBarberServCom[e.key] ?? 0;
+          return pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+            _cierreTicketRow('${e.key} - Ventas:', SettingsService.formatCurrency(e.value), bold: true),
+            pw.Padding(padding: const pw.EdgeInsets.only(left: 6), child: pw.Text('Propinas ${SettingsService.formatCurrency(tips)} - Com. Prod. ${SettingsService.formatCurrency(prod)} - Com. Serv. ${SettingsService.formatCurrency(serv)}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.black))),
+            pw.SizedBox(height: 2),
+          ]);
+        }),
+        _cierreTicketRow('Com. Servicios (50%):', SettingsService.formatCurrency(_totalServiceCommissions)),
+        _cierreTicketRow('Com. Productos (\$ fijo):', SettingsService.formatCurrency(_totalProductCommissions)),
+        _cierreTicketRow('Comisiones totales:', SettingsService.formatCurrency(_totalCommissions), bold: true),
+        _cierreTicketRow('Propinas (100% barbero):', SettingsService.formatCurrency(_totalTips)),
+        _cierreTicketRow('Total a pagar:', SettingsService.formatCurrency(_totalCommissions + _totalTips), bold: true),
+        pw.Text('(Comisiones + Propinas)', style: const pw.TextStyle(fontSize: 8, color: PdfColors.black)),
+        pw.Divider(thickness: 1, color: PdfColors.black, borderStyle: pw.BorderStyle.dashed),
+        pw.Text('CUADRE DE CAJA', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
+        _cierreTicketRow('Fondo inicial:', SettingsService.formatCurrency(_cierreFondoInicial)),
+        _cierreTicketRow('Entradas efectivo:', SettingsService.formatCurrency(_cierreEntradasEfectivo)),
+        _cierreTicketRow('Salidas efectivo (mov.):', SettingsService.formatCurrency(_cierreSalidasEfectivo)),
+        _cierreTicketRow('Gastos / retiros:', SettingsService.formatCurrency(_cierreGastos)),
+        _cierreTicketRow('Efectivo que SALE:', SettingsService.formatCurrency(_cierreSalidaEfectivo)),
+        _cierreTicketRow('Efectivo contado:', SettingsService.formatCurrency(_cierreContado)),
+        _cierreTicketRow('EFECTIVO ESPERADO', SettingsService.formatCurrency(_cierreEfectivoEsperado), bold: true),
+        _cierreTicketRow('Diferencia:', SettingsService.formatCurrency(_cierreDiferencia), bold: true),
+        pw.Text(_cierreDiferencia.abs() < 0.5 ? 'CUADRA' : (_cierreDiferencia > 0 ? 'Sobra' : 'Falta'), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
+        if (_cierreMovimientos.isNotEmpty) ...[
+          pw.Divider(thickness: 1, color: PdfColors.black, borderStyle: pw.BorderStyle.dashed),
+          pw.Text('MOVIMIENTOS', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
+          ..._cierreMovimientos.map((m) => _cierreTicketRow('${m['tipo'] == 'entrada' ? '+' : '-'} ${m['categoria']} ${m['folio']}', SettingsService.formatCurrency((m['monto'] as num).toDouble()))),
+        ],
+        pw.SizedBox(height: 6 * PdfPageFormat.mm),
+        pw.Row(children: [pw.Expanded(child: pw.Column(children: [pw.Divider(color: PdfColors.black), pw.Text('Firma Cajero', style: const pw.TextStyle(fontSize: 9, color: PdfColors.black), textAlign: pw.TextAlign.center)])), pw.SizedBox(width: 4 * PdfPageFormat.mm), pw.Expanded(child: pw.Column(children: [pw.Divider(color: PdfColors.black), pw.Text('Firma Admin', style: const pw.TextStyle(fontSize: 9, color: PdfColors.black), textAlign: pw.TextAlign.center)]))]),
+      ]),
+    ));
+    await Printing.layoutPdf(onLayout: (f) async => pdf.save(), name: 'Cierre-Caja-${DateFormat('yyyyMMdd').format(_startDate)}-${DateFormat('yyyyMMdd').format(_endDate)}.pdf');
   }
 
   Widget _buildCierreRow(String label, String value, {bool isBold = false, bool isRed = false, bool isGreen = false}) {
@@ -364,7 +595,7 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
                 pw.Column(
                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                   children: [
-                    pw.Text((SettingsService.shopName.isNotEmpty ? SettingsService.shopName : 'BBS CLUB').toUpperCase(), style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold)),
+                    pw.Text((SettingsService.shopName.isNotEmpty ? SettingsService.shopName : 'BBS CLUB').toUpperCase(), style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
                     pw.SizedBox(height: 4),
                     pw.Text('RUT: ${SettingsService.shopRif}', style: const pw.TextStyle(fontSize: 10)),
                     pw.Text(SettingsService.shopAddress, style: const pw.TextStyle(fontSize: 10)),
@@ -376,18 +607,18 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
                   children: [
                     if (logoImage != null) pw.Image(logoImage, height: 40),
                     pw.SizedBox(height: 8),
-                    pw.Text('Generado: $generatedDate', style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
+                    pw.Text('Generado: $generatedDate', style: const pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
                   ],
                 ),
               ],
             ),
             pw.SizedBox(height: 20),
-            pw.Divider(thickness: 1, color: PdfColors.grey400),
+            pw.Divider(thickness: 1, color: PdfColors.black),
             pw.SizedBox(height: 10),
 
-            pw.Text('REPORTE DE VENTAS', style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+            pw.Text('REPORTE DE VENTAS', style: pw.TextStyle(fontSize: 17, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
             pw.SizedBox(height: 4),
-            pw.Text('Período: $periodStr  |  Filtros aplicados: $_filterLabel', style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
+            pw.Text('Período: $periodStr  |  Filtros aplicados: $_filterLabel', style: const pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
             pw.SizedBox(height: 20),
 
             pw.Row(
@@ -458,12 +689,12 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
                   SettingsService.formatCurrency((t['total'] as num).toDouble()),
                 ];
               }).toList(),
-              border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
-              headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 8, color: PdfColors.white),
+              border: pw.TableBorder.all(color: PdfColors.black, width: 0.8),
+              headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9, color: PdfColors.white),
               headerDecoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFF141414)),
-              cellStyle: const pw.TextStyle(fontSize: 7),
+              cellStyle: const pw.TextStyle(fontSize: 8, color: PdfColors.black),
               cellAlignment: pw.Alignment.centerLeft,
-              oddRowDecoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFFF1F5F9)),
+              oddRowDecoration: const pw.BoxDecoration(color: PdfColors.white),
               headerAlignment: pw.Alignment.centerLeft,
               cellAlignments: {
                 0: pw.Alignment.centerLeft,
@@ -483,7 +714,7 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
           return pw.Container(
             alignment: pw.Alignment.centerRight,
             margin: const pw.EdgeInsets.only(top: 10),
-            child: pw.Text('Página ${context.pageNumber} de ${context.pagesCount}', style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey500)),
+            child: pw.Text('Página ${context.pageNumber} de ${context.pagesCount}', style: const pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
           );
         },
       ),
@@ -502,14 +733,14 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
       width: 120,
       padding: const pw.EdgeInsets.all(10),
       decoration: pw.BoxDecoration(
-        color: PdfColor.fromInt(0xFFF8FAFC),
+        color: PdfColors.white,
         borderRadius: pw.BorderRadius.circular(4),
-        border: pw.Border.all(color: PdfColors.grey300, width: 0.5),
+        border: pw.Border.all(color: PdfColors.black, width: 0.8),
       ),
       child: pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
-          pw.Text(title, style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600)),
+          pw.Text(title, style: const pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
           pw.SizedBox(height: 4),
           pw.Text(value, style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
         ],
@@ -573,10 +804,10 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
           if (RolePermissions.isAdmin(currentUserRole))
             IconButton(
               icon: const Icon(Icons.lock_clock_rounded, color: Color(0xFF10B981)),
-              tooltip: 'Cierre por Fechas (Admin)',
+              tooltip: 'Cierre de Caja por Fechas - Cuadre (Admin)',
               onPressed: _showCierrePorFechasDialog,
             ),
-          IconButton(icon: const Icon(Icons.picture_as_pdf, color: Colors.white70), onPressed: _exportToPDF, tooltip: 'PDF'), 
+          IconButton(icon: const Icon(Icons.picture_as_pdf, color: Colors.white70), onPressed: _exportToPDF, tooltip: 'Reporte de Ventas PDF (A4)'), 
           IconButton(icon: const Icon(Icons.table_chart, color: Colors.white70), onPressed: _exportToExcel, tooltip: 'Excel')
         ]
       ),

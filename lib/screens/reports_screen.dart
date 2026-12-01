@@ -703,15 +703,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
   // ("Total a pagar a barberos (Comisiones + Propinas):") se cortaba en "Propin".
   // Ahora: Expanded en la etiqueta para que haga salto de linea, y sin caracteres que el PDF no tiene.
   // En PDF NO usar: bullet (•), check (✓), emojis (💵, ➕, etc.) - salen como cuadritos.
+  // TICKET: todo NEGRO puro, sin grises. El gris en termica sale punteado / borroso.
+  // Por eso: color PdfColors.black en todo, fontSize 10-11 minimo, valores en negrita.
   pw.Widget _ticketRow(String label, String value, {bool bold = false}) {
     return pw.Padding(
       padding: const pw.EdgeInsets.symmetric(vertical: 1),
       child: pw.Row(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
-          pw.Expanded(child: pw.Text(label, style: pw.TextStyle(fontSize: 10, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal))),
+          pw.Expanded(child: pw.Text(label, style: pw.TextStyle(fontSize: 11, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal, color: PdfColors.black))),
           pw.SizedBox(width: 4),
-          pw.Text(value, style: pw.TextStyle(fontSize: 10, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal)),
+          pw.Text(value, style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
         ],
       ),
     );
@@ -729,39 +731,39 @@ class _ReportsScreenState extends State<ReportsScreen> {
       build: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.center, children: [
         pw.Text((SettingsService.shopName.isNotEmpty ? SettingsService.shopName : 'BBS CLUB').toUpperCase(), style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.center),
         pw.Text('INFORME POR BARBERO - CUADRE DE CAJA', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.center),
-        pw.Text('$barberName - ${DateFormat('dd/MM/yyyy').format(_selectedDate)}', style: const pw.TextStyle(fontSize: 10)),
-        pw.Text('${rows.length} ventas', style: const pw.TextStyle(fontSize: 9)),
-        pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
+        pw.Text('$barberName - ${DateFormat('dd/MM/yyyy').format(_selectedDate)}', style: const pw.TextStyle(fontSize: 11, color: PdfColors.black)),
+        pw.Text('${rows.length} ventas', style: const pw.TextStyle(fontSize: 10, color: PdfColors.black)),
+        pw.Divider(thickness: 1, color: PdfColors.black, borderStyle: pw.BorderStyle.dashed),
         pw.Row(children: [
-          pw.Expanded(flex: 3, child: pw.Text('Fecha', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold))),
-          pw.Expanded(flex: 2, child: pw.Text('Folio', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold))),
-          pw.Expanded(flex: 3, child: pw.Text('T. Pago', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold))),
-          pw.Expanded(flex: 2, child: pw.Text('Monto', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold))),
+          pw.Expanded(flex: 3, child: pw.Text('Fecha', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColors.black))),
+          pw.Expanded(flex: 2, child: pw.Text('Folio', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColors.black))),
+          pw.Expanded(flex: 3, child: pw.Text('T. Pago', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColors.black))),
+          pw.Expanded(flex: 2, child: pw.Text('Monto', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColors.black))),
         ]),
-        pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
+        pw.Divider(thickness: 1, color: PdfColors.black, borderStyle: pw.BorderStyle.dashed),
         ...rows.map((r) => pw.Padding(
               padding: const pw.EdgeInsets.symmetric(vertical: 2),
               child: pw.Row(children: [
-                pw.Expanded(flex: 3, child: pw.Text(DateFormat('dd/MM HH:mm').format(r['fecha'] as DateTime), style: const pw.TextStyle(fontSize: 9))),
-                pw.Expanded(flex: 2, child: pw.Text(r['folio'].toString(), style: const pw.TextStyle(fontSize: 9))),
-                pw.Expanded(flex: 3, child: pw.Text(_formatPaymentMethod(r['metodo'].toString()), style: const pw.TextStyle(fontSize: 9))),
-                pw.Expanded(flex: 2, child: pw.Text(SettingsService.formatCurrency((r['monto'] as num).toDouble()), textAlign: pw.TextAlign.right, style: const pw.TextStyle(fontSize: 9))),
+                pw.Expanded(flex: 3, child: pw.Text(DateFormat('dd/MM HH:mm').format(r['fecha'] as DateTime), style: const pw.TextStyle(fontSize: 10, color: PdfColors.black))),
+                pw.Expanded(flex: 2, child: pw.Text(r['folio'].toString(), style: const pw.TextStyle(fontSize: 10, color: PdfColors.black))),
+                pw.Expanded(flex: 3, child: pw.Text(_formatPaymentMethod(r['metodo'].toString()), style: const pw.TextStyle(fontSize: 10, color: PdfColors.black))),
+                pw.Expanded(flex: 2, child: pw.Text(SettingsService.formatCurrency((r['monto'] as num).toDouble()), textAlign: pw.TextAlign.right, style: const pw.TextStyle(fontSize: 10, color: PdfColors.black))),
               ]),
             )),
-        pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
+        pw.Divider(thickness: 1, color: PdfColors.black, borderStyle: pw.BorderStyle.dashed),
         _ticketRow('Total ventas (sin propina):', SettingsService.formatCurrency(total), bold: true),
         pw.Text('PROPINAS (100% barbero)', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
-        if (tipsRows.isEmpty) pw.Text('Sin propinas este dia.', style: const pw.TextStyle(fontSize: 9)),
+        if (tipsRows.isEmpty) pw.Text('Sin propinas este dia.', style: const pw.TextStyle(fontSize: 10, color: PdfColors.black)),
         ...tipsRows.map((r) => pw.Padding(
               padding: const pw.EdgeInsets.symmetric(vertical: 2),
               child: pw.Row(children: [
-                pw.Expanded(flex: 3, child: pw.Text(DateFormat('dd/MM HH:mm').format(r['fecha'] as DateTime), style: const pw.TextStyle(fontSize: 9))),
-                pw.Expanded(flex: 2, child: pw.Text(r['folio'].toString(), style: const pw.TextStyle(fontSize: 9))),
-                pw.Expanded(flex: 3, child: pw.Text(_formatPaymentMethod(r['metodo'].toString()), style: const pw.TextStyle(fontSize: 9))),
-                pw.Expanded(flex: 2, child: pw.Text(SettingsService.formatCurrency((r['monto'] as num).toDouble()), textAlign: pw.TextAlign.right, style: const pw.TextStyle(fontSize: 9))),
+                pw.Expanded(flex: 3, child: pw.Text(DateFormat('dd/MM HH:mm').format(r['fecha'] as DateTime), style: const pw.TextStyle(fontSize: 10, color: PdfColors.black))),
+                pw.Expanded(flex: 2, child: pw.Text(r['folio'].toString(), style: const pw.TextStyle(fontSize: 10, color: PdfColors.black))),
+                pw.Expanded(flex: 3, child: pw.Text(_formatPaymentMethod(r['metodo'].toString()), style: const pw.TextStyle(fontSize: 10, color: PdfColors.black))),
+                pw.Expanded(flex: 2, child: pw.Text(SettingsService.formatCurrency((r['monto'] as num).toDouble()), textAlign: pw.TextAlign.right, style: const pw.TextStyle(fontSize: 10, color: PdfColors.black))),
               ]),
             )),
-        pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
+        pw.Divider(thickness: 1, color: PdfColors.black, borderStyle: pw.BorderStyle.dashed),
         _ticketRow('Total propinas:', SettingsService.formatCurrency(tipsTotal), bold: true),
         _ticketRow('Com. Servicios (50%):', SettingsService.formatCurrency(servCom)),
         _ticketRow('Com. Productos (\$ fijo):', SettingsService.formatCurrency(prodCom)),
@@ -769,7 +771,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         _ticketRow('Total a pagar:', SettingsService.formatCurrency(servCom + prodCom + tipsTotal), bold: true),
         pw.Text('(Comision + Propinas)', style: const pw.TextStyle(fontSize: 8)),
         pw.SizedBox(height: 6 * PdfPageFormat.mm),
-        pw.Row(children: [pw.Expanded(child: pw.Column(children: [pw.Divider(), pw.Text('Firma Cajero', style: const pw.TextStyle(fontSize: 9), textAlign: pw.TextAlign.center)])), pw.SizedBox(width: 4 * PdfPageFormat.mm), pw.Expanded(child: pw.Column(children: [pw.Divider(), pw.Text('Firma Admin', style: const pw.TextStyle(fontSize: 9), textAlign: pw.TextAlign.center)]))]),
+        pw.Row(children: [pw.Expanded(child: pw.Column(children: [pw.Divider(color: PdfColors.black), pw.Text('Firma Cajero', style: const pw.TextStyle(fontSize: 10, color: PdfColors.black), textAlign: pw.TextAlign.center)])), pw.SizedBox(width: 4 * PdfPageFormat.mm), pw.Expanded(child: pw.Column(children: [pw.Divider(color: PdfColors.black), pw.Text('Firma Admin', style: const pw.TextStyle(fontSize: 10, color: PdfColors.black), textAlign: pw.TextAlign.center)]))]),
       ]),
     ));
     await Printing.layoutPdf(onLayout: (f) async => pdf.save(), name: 'Informe-$barberName-${DateFormat('yyyyMMdd').format(_selectedDate)}.pdf');
@@ -782,8 +784,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
       build: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.center, children: [
         pw.Text((SettingsService.shopName.isNotEmpty ? SettingsService.shopName : 'BBS CLUB').toUpperCase(), style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.center),
         pw.Text('CUADRATURA DE CAJA', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
-        pw.Text('Resumen del dia - ${DateFormat('dd/MM/yyyy').format(_selectedDate)}', style: const pw.TextStyle(fontSize: 9)),
-        pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
+        pw.Text('Resumen del dia - ${DateFormat('dd/MM/yyyy').format(_selectedDate)}', style: const pw.TextStyle(fontSize: 10, color: PdfColors.black)),
+        pw.Divider(thickness: 1, color: PdfColors.black, borderStyle: pw.BorderStyle.dashed),
         _ticketRow('Folio:', folio, bold: true),
         _ticketRow('Fecha:', DateFormat('dd/MM/yyyy HH:mm').format(_selectedDate), bold: true),
         _ticketRow('Ventas:', '$_dayTransactions ventas', bold: true),
@@ -792,18 +794,18 @@ class _ReportsScreenState extends State<ReportsScreen> {
         _ticketRow('Ventas sin propina:', SettingsService.formatCurrency(_dayTotal - _totalTipsDay)),
         if (_anuladasCount > 0) _ticketRow('Anuladas (no cuentan):', '$_anuladasCount - ${SettingsService.formatCurrency(_anuladasTotal)}'),
         if (_movimientos.isNotEmpty) ...[
-          pw.Text('MOVIMIENTOS DE CAJA', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
+          pw.Text('MOVIMIENTOS DE CAJA', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
           ..._movimientos.map((m) => _ticketRow('${m['tipo'] == 'entrada' ? '+' : '-'} ${m['categoria']} ${m['folio']}', SettingsService.formatCurrency((m['monto'] as num).toDouble()))),
         ],
-        pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
-        pw.Text('POR METODO DE PAGO', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
+        pw.Divider(thickness: 1, color: PdfColors.black, borderStyle: pw.BorderStyle.dashed),
+        pw.Text('POR METODO DE PAGO', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
         ..._paymentAmounts.entries.map((e) => _ticketRow('${_formatPaymentMethod(e.key)} (${_paymentMethods[e.key] ?? 0})', SettingsService.formatCurrency(e.value))),
         if (_mixedBreakdown.isNotEmpty) ...[
-          pw.Text('Desglose Mixto:', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
+          pw.Text('Desglose Mixto:', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
           ..._mixedBreakdown.entries.map((e) => _ticketRow('Mixto - ${_formatPaymentMethod(e.key)}', SettingsService.formatCurrency(e.value))),
         ],
-        pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
-        pw.Text('POR BARBERO', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
+        pw.Divider(thickness: 1, color: PdfColors.black, borderStyle: pw.BorderStyle.dashed),
+        pw.Text('POR BARBERO', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
         // POR BARBERO en 2 lineas por barbero: antes era 1 fila larguisima que se cortaba y el bullet salia como cuadrito.
         ..._barberTotals.entries.map((e) {
           final prodCom = _barberProductCommissions[e.key] ?? 0;
@@ -815,7 +817,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               _ticketRow('${e.key} - Ventas:', SettingsService.formatCurrency(e.value), bold: true),
               pw.Padding(
                 padding: const pw.EdgeInsets.only(left: 6),
-                child: pw.Text('Propinas ${SettingsService.formatCurrency(tips)} - Com. Prod. ${SettingsService.formatCurrency(prodCom)} - Com. Serv. ${SettingsService.formatCurrency(servCom)}', style: const pw.TextStyle(fontSize: 9)),
+                child: pw.Text('Propinas ${SettingsService.formatCurrency(tips)} - Com. Prod. ${SettingsService.formatCurrency(prodCom)} - Com. Serv. ${SettingsService.formatCurrency(servCom)}', style: const pw.TextStyle(fontSize: 10, color: PdfColors.black)),
               ),
               pw.SizedBox(height: 2),
             ],
@@ -828,8 +830,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
         _ticketRow('Total a pagar a barberos:', SettingsService.formatCurrency(_totalCommissionsDay + _totalTipsDay), bold: true),
         pw.Text('(Comisiones + Propinas)', style: const pw.TextStyle(fontSize: 8)),
         _ticketRow('Vuelto:', SettingsService.formatCurrency(_totalChange)),
-        pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
-        pw.Text('CUADRATURA', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
+        pw.Divider(thickness: 1, color: PdfColors.black, borderStyle: pw.BorderStyle.dashed),
+        pw.Text('CUADRATURA', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
         _ticketRow('Fondo inicial:', SettingsService.formatCurrency(_fondoInicial)),
         _ticketRow('Gastos / retiros:', SettingsService.formatCurrency(_gastosDia)),
         _ticketRow('Efectivo que SALE:', SettingsService.formatCurrency(_salidaEfectivo)),
@@ -843,7 +845,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           pw.Text(_diferencia.abs() < 0.5 ? 'CUADRA' : (_diferencia > 0 ? 'Sobra' : 'Falta'), style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
         ])),
         pw.SizedBox(height: 6 * PdfPageFormat.mm),
-        pw.Row(children: [pw.Expanded(child: pw.Column(children: [pw.Divider(), pw.Text('Firma Cajero', style: const pw.TextStyle(fontSize: 9), textAlign: pw.TextAlign.center)])), pw.SizedBox(width: 4 * PdfPageFormat.mm), pw.Expanded(child: pw.Column(children: [pw.Divider(), pw.Text('Firma Admin', style: const pw.TextStyle(fontSize: 9), textAlign: pw.TextAlign.center)]))]),
+        pw.Row(children: [pw.Expanded(child: pw.Column(children: [pw.Divider(color: PdfColors.black), pw.Text('Firma Cajero', style: const pw.TextStyle(fontSize: 10, color: PdfColors.black), textAlign: pw.TextAlign.center)])), pw.SizedBox(width: 4 * PdfPageFormat.mm), pw.Expanded(child: pw.Column(children: [pw.Divider(color: PdfColors.black), pw.Text('Firma Admin', style: const pw.TextStyle(fontSize: 10, color: PdfColors.black), textAlign: pw.TextAlign.center)]))]),
         pw.SizedBox(height: 3 * PdfPageFormat.mm),
         pw.Text('Gracias!', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.center),
       ]),
