@@ -649,7 +649,10 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
     final productsCount = (barber['products_count'] as int?) ?? 0;
     final commissionServices = (barber['commission_services'] as double?) ?? 0.0;
     final commissionProducts = (barber['commission_products'] as double?) ?? 0.0;
-    final commissionRate = totalSales > 0 ? (totalCommission / totalSales * 100) : 0.0;
+    final salesServices = (barber['sales_services'] as double?) ?? 0.0;
+    // FIX TARJETA 47.4%: la insignia de la tarjeta era % Total mezclado (65.000/137.000 = 47.4%).
+    // Ahora es solo % Servicios (64.000/128.000 = 50.0%). La comision de productos queda solo en $ en la linea amarilla.
+    final commissionRate = salesServices > 0 ? (commissionServices / salesServices * 100) : 0.0;
     
     final isPaid = _paidFolios.containsKey((barber['barber_id'] ?? '').toString());
     final medals = ['🥇', '🥈', '🥉'];
