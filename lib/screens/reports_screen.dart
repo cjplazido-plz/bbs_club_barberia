@@ -22,6 +22,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
   double _dayTotal = 0.0;
   int _dayTransactions = 0;
   Map<String, double> _barberTotals = {};
+  // COMISIONES PRODUCTOS: separadas de servicios para el cuadre. Productos = $ fijo, no 50%.
+  Map<String, double> _barberProductCommissions = {};
+  Map<String, double> _barberServiceCommissions = {};
+  double _totalProductCommissions = 0;
+  double _totalServiceCommissions = 0;
   Map<String, int> _paymentMethods = {};
   Map<String, double> _paymentAmounts = {};
   Map<String, double> _mixedBreakdown = {};
@@ -86,6 +91,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final transactions = List<Map<String, dynamic>>.from(response);
       double total = 0.0;
       Map<String, double> barberTotals = {};
+      Map<String, double> barberProdCom = {};
+      Map<String, double> barberServCom = {};
+      double totalProdCom = 0;
+      double totalServCom = 0;
       Map<String, int> paymentMethods = {};
       Map<String, double> paymentAmounts = {};
       double totalChange = 0;
@@ -106,21 +115,40 @@ class _ReportsScreenState extends State<ReportsScreen> {
         totalCashReceived += (t['cash_received'] as num?)?.toDouble() ?? 0.0;
         final items = List<Map<String, dynamic>>.from(t['transaction_items'] ?? []);
         for (final item in items) {
-          if (item['item_type'] == 'service') {
-            final barberName = item['barber_name'] ?? '';
-            if (barberName.isNotEmpty) {
-              barberTotals[barberName] = (barberTotals[barberName] ?? 0) + ((item['price_at_moment'] as num).toDouble() * (item['quantity'] as int));
-            }
+          // PROPINA no es comision ni venta de barbero, va en Propinas. Se excluye igual que en Comisiones.
+          final _sNameR = (item['service_name'] ?? '').toString().toLowerCase().trim();
+          final _sIdR = (item['service_id'] ?? '').toString().toLowerCase().trim();
+          if (_sNameR == 'propina' || _sIdR == 'propina') continue;
+          final _typeR = (item['item_type'] ?? 'service').toString().toLowerCase().trim();
+          final _isProdR = _typeR == 'product' || (_typeR != 'service' && item['product_name'] != null);
+          final _barberR = (item['barber_name'] ?? '').toString();
+          if (_isProdR && _barberR.isEmpty) continue; // producto mostrador sin barbero: no es comision de barbero
+          if (!_isProdR && _barberR.isNotEmpty) {
+            barberTotals[_barberR] = (barberTotals[_barberR] ?? 0) + ((item['price_at_moment'] as num).toDouble() * (item['quantity'] as int));
           }
-          // FIX CANTIDAD CORREGIDO: igual que Comisiones, no multiplicar a ciegas.
-          // En BD hay mezcla: la fila 2x 12000 que se corrigio a 12000 ya esta en total, otras estan por unidad (6000).
-          // Solo se corrige si lo guardado es menor al total esperado (precio*qty*50%).
+          // COMISION PRODUCTOS $ fijo: no se recalcula al 50%. Solo servicios llevan correccion 50% por cantidad.
           final _qtyR = (item['quantity'] as num?)?.toInt() ?? 1;
           final _priceR = (item['price_at_moment'] as num?)?.toDouble() ?? 0.0;
           final _storedR = (item['commission_earned'] as num?)?.toDouble() ?? 0.0;
-          final _expectedR = _priceR * _qtyR * 0.5;
-          final _commR = (_qtyR > 1 && _storedR < _expectedR * 0.9) ? _expectedR : _storedR;
+          final double _commR;
+          if (_isProdR) {
+            _commR = _storedR;
+          } else {
+            final _expectedR = _priceR * _qtyR * 0.5;
+            _commR = (_qtyR > 1 && _storedR < _expectedR * 0.9) ? _expectedR : _storedR;
+          }
           totalCommissions += _commR;
+          if (_barberR.isNotEmpty) {
+            if (_isProdR) {
+              barberProdCom[_barberR] = (barberProdCom[_barberR] ?? 0) + _commR;
+              totalProdCom += _commR;
+            } else {
+              barberServCom[_barberR] = (barberServCom[_barberR] ?? 0) + _commR;
+              totalServCom += _commR;
+            }
+          } else if (_isProdR) {
+            totalProdCom += _commR;
+          }
         }
         final method = (t['payment_method'] ?? 'cash').toString();
         paymentMethods[method] = (paymentMethods[method] ?? 0) + 1;
@@ -157,6 +185,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
         _dayTotal = total;
         _dayTransactions = transactions.length;
         _barberTotals = barberTotals;
+        _barberProductCommissions = barberProdCom;
+        _barberServiceCommissions = barberServCom;
+        _totalProductCommissions = totalProdCom;
+        _totalServiceCommissions = totalServCom;
         _paymentMethods = paymentMethods;
         _paymentAmounts = paymentAmounts;
         _mixedBreakdown = mixedBreakdown;
@@ -346,8 +378,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
               const SizedBox(height: 6),
               const Align(alignment: Alignment.centerLeft, child: Text('POR BARBERO', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.black54))),
               const SizedBox(height: 4),
-              ..._barberTotals.entries.map((e) => _cuadRow('${e.key}:', SettingsService.formatCurrency(e.value))),
-              _cuadRow('Comisiones del día:', SettingsService.formatCurrency(_totalCommissionsDay)),
+              ..._barberTotals.entries.map((e) {
+                final prodCom = _barberProductCommissions[e.key] ?? 0;
+                final servCom = _barberServiceCommissions[e.key] ?? 0;
+                return _cuadRow('${e.key}  •  Com. Prod. ${SettingsService.formatCurrency(prodCom)}  •  Com. Serv. ${SettingsService.formatCurrency(servCom)}', SettingsService.formatCurrency(e.value));
+              }),
+              _cuadRow('Comisiones Servicios (50%):', SettingsService.formatCurrency(_totalServiceCommissions)),
+              _cuadRow('Comisiones Productos (\$ fijo):', SettingsService.formatCurrency(_totalProductCommissions)),
+              _cuadRow('Comisiones del día (total):', SettingsService.formatCurrency(_totalCommissionsDay)),
               _cuadRow('Vuelto entregado:', SettingsService.formatCurrency(_totalChange)),
               const SizedBox(height: 10),
               const Divider(color: Colors.black26, height: 1),
@@ -439,6 +477,162 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [Expanded(child: Text(label, style: const TextStyle(fontSize: 11, color: Colors.black54))), const SizedBox(width: 8), SizedBox(width: 120, child: TextField(controller: ctrl, autofocus: autofocus, keyboardType: TextInputType.number, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.black), decoration: InputDecoration(filled: true, fillColor: Colors.grey.shade100, border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none), contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8)), onChanged: (_) => onChanged()))]));
   }
 
+  // INFORME POR BARBERO PARA CUADRE: solo Fecha, Folio, T. Pago y Monto.
+  // Monto = suma de los items de ese barbero en esa venta (si la venta tiene 2 barberos, no se duplica el total).
+  List<Map<String, dynamic>> _barberSalesRows(String barberName) {
+    final rows = <Map<String, dynamic>>[];
+    for (final tr in _transactions) {
+      final status = (tr['status'] ?? tr['estado'] ?? 'completed').toString().toLowerCase();
+      if (status == 'anulada' || status == 'anulado' || status == 'cancelled' || status == 'cancelada' || status == 'void') continue;
+      final items = List<Map<String, dynamic>>.from(tr['transaction_items'] ?? []);
+      double montoBarbero = 0;
+      for (final it in items) {
+        final sName = (it['service_name'] ?? '').toString().toLowerCase().trim();
+        final sId = (it['service_id'] ?? '').toString().toLowerCase().trim();
+        if (sName == 'propina' || sId == 'propina') continue;
+        if ((it['barber_name'] ?? '').toString() != barberName) continue;
+        montoBarbero += ((it['price_at_moment'] as num?)?.toDouble() ?? 0) * ((it['quantity'] as num?)?.toInt() ?? 1);
+      }
+      // Si la venta es del barbero pero sin items con barbero (venta vieja), cae al total de la venta.
+      if (montoBarbero == 0 && (tr['barber_name'] ?? '').toString() == barberName) {
+        montoBarbero = (tr['total'] as num?)?.toDouble() ?? 0;
+      }
+      if (montoBarbero == 0) continue;
+      DateTime fecha;
+      try {
+        fecha = DateTime.parse((tr['created_at'] ?? '').toString());
+      } catch (_) {
+        fecha = _selectedDate;
+      }
+      final rawId = (tr['id'] ?? '').toString();
+      final folio = rawId.length > 6 ? rawId.substring(rawId.length - 6).toUpperCase() : rawId.toUpperCase();
+      rows.add({
+        'fecha': fecha,
+        'folio': folio,
+        'metodo': (tr['payment_method'] ?? 'cash').toString(),
+        'monto': montoBarbero,
+      });
+    }
+    rows.sort((a, b) => (a['fecha'] as DateTime).compareTo(b['fecha'] as DateTime));
+    return rows;
+  }
+
+  void _showBarberDetail(String barberName) {
+    final rows = _barberSalesRows(barberName);
+    final total = rows.fold(0.0, (s, r) => s + ((r['monto'] as num).toDouble()));
+    final prodCom = _barberProductCommissions[barberName] ?? 0;
+    final servCom = _barberServiceCommissions[barberName] ?? 0;
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: const Color(0xFF141414),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: Container(
+          width: 420,
+          padding: const EdgeInsets.all(18),
+          child: SingleChildScrollView(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(child: Text('Informe $barberName', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16))),
+                IconButton(icon: const Icon(Icons.close, color: Colors.white54), onPressed: () => Navigator.pop(ctx)),
+              ]),
+              Text('Cuadre final de caja  •  ${DateFormat('dd/MM/yyyy').format(_selectedDate)}  •  ${rows.length} ventas', style: const TextStyle(color: Colors.white54, fontSize: 11)),
+              const SizedBox(height: 12),
+              // Cabecera: solo Fecha, Folio, T. Pago y Monto
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(color: const Color(0xFFD4AF37).withOpacity(0.12), borderRadius: BorderRadius.circular(8)),
+                child: Row(children: const [
+                  Expanded(flex: 3, child: Text('Fecha', style: TextStyle(color: Color(0xFFFBBF24), fontSize: 11, fontWeight: FontWeight.bold))),
+                  Expanded(flex: 2, child: Text('Folio', style: TextStyle(color: Color(0xFFFBBF24), fontSize: 11, fontWeight: FontWeight.bold))),
+                  Expanded(flex: 3, child: Text('T. Pago', style: TextStyle(color: Color(0xFFFBBF24), fontSize: 11, fontWeight: FontWeight.bold))),
+                  Expanded(flex: 2, child: Text('Monto', textAlign: TextAlign.right, style: TextStyle(color: Color(0xFFFBBF24), fontSize: 11, fontWeight: FontWeight.bold))),
+                ]),
+              ),
+              const SizedBox(height: 6),
+              if (rows.isEmpty)
+                const Padding(padding: EdgeInsets.all(16), child: Text('Sin ventas para este barbero en esta fecha.', style: TextStyle(color: Colors.white54, fontSize: 12)))
+              else
+                ...rows.map((r) => Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      child: Row(children: [
+                        Expanded(flex: 3, child: Text(DateFormat('dd/MM/yyyy HH:mm').format(r['fecha'] as DateTime), style: const TextStyle(color: Colors.white, fontSize: 11))),
+                        Expanded(flex: 2, child: Text(r['folio'].toString(), style: const TextStyle(color: Colors.white70, fontSize: 11))),
+                        Expanded(flex: 3, child: Text(_formatPaymentMethod(r['metodo'].toString()), style: const TextStyle(color: Colors.white70, fontSize: 11))),
+                        Expanded(flex: 2, child: Text(SettingsService.formatCurrency((r['monto'] as num).toDouble()), textAlign: TextAlign.right, style: const TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.bold))),
+                      ]),
+                    )),
+              const Divider(color: Colors.white10),
+              _cuadRowDark('Total ventas:', SettingsService.formatCurrency(total)),
+              _cuadRowDark('Com. Servicios (50%):', SettingsService.formatCurrency(servCom)),
+              _cuadRowDark('Com. Productos (\$ fijo):', SettingsService.formatCurrency(prodCom)),
+              _cuadRowDark('Comisión total barbero:', SettingsService.formatCurrency(servCom + prodCom)),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                height: 44,
+                child: ElevatedButton.icon(
+                  onPressed: () { Navigator.pop(ctx); _printBarberDetail(barberName, rows); },
+                  icon: const Icon(Icons.print_rounded, size: 18),
+                  label: const Text('Imprimir Informe', style: TextStyle(fontWeight: FontWeight.bold)),
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _cuadRowDark(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(children: [Expanded(child: Text(label, style: const TextStyle(color: Colors.white54, fontSize: 12))), Text(value, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold))]),
+    );
+  }
+
+  Future<void> _printBarberDetail(String barberName, List<Map<String, dynamic>> rows) async {
+    final total = rows.fold(0.0, (s, r) => s + ((r['monto'] as num).toDouble()));
+    final prodCom = _barberProductCommissions[barberName] ?? 0;
+    final servCom = _barberServiceCommissions[barberName] ?? 0;
+    final pdf = pw.Document();
+    pdf.addPage(pw.Page(
+      pageFormat: const PdfPageFormat(80 * PdfPageFormat.mm, double.infinity, marginLeft: 2 * PdfPageFormat.mm, marginRight: 2 * PdfPageFormat.mm, marginTop: 3 * PdfPageFormat.mm, marginBottom: 3 * PdfPageFormat.mm),
+      build: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.center, children: [
+        pw.Text((SettingsService.shopName.isNotEmpty ? SettingsService.shopName : 'BBS CLUB').toUpperCase(), style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.center),
+        pw.Text('INFORME POR BARBERO - CUADRE DE CAJA', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+        pw.Text('$barberName  •  ${DateFormat('dd/MM/yyyy').format(_selectedDate)}', style: const pw.TextStyle(fontSize: 10)),
+        pw.Text('${rows.length} ventas', style: const pw.TextStyle(fontSize: 9)),
+        pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
+        pw.Row(children: [
+          pw.Expanded(flex: 3, child: pw.Text('Fecha', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold))),
+          pw.Expanded(flex: 2, child: pw.Text('Folio', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold))),
+          pw.Expanded(flex: 3, child: pw.Text('T. Pago', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold))),
+          pw.Expanded(flex: 2, child: pw.Text('Monto', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold))),
+        ]),
+        pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
+        ...rows.map((r) => pw.Padding(
+              padding: const pw.EdgeInsets.symmetric(vertical: 2),
+              child: pw.Row(children: [
+                pw.Expanded(flex: 3, child: pw.Text(DateFormat('dd/MM HH:mm').format(r['fecha'] as DateTime), style: const pw.TextStyle(fontSize: 9))),
+                pw.Expanded(flex: 2, child: pw.Text(r['folio'].toString(), style: const pw.TextStyle(fontSize: 9))),
+                pw.Expanded(flex: 3, child: pw.Text(_formatPaymentMethod(r['metodo'].toString()), style: const pw.TextStyle(fontSize: 9))),
+                pw.Expanded(flex: 2, child: pw.Text(SettingsService.formatCurrency((r['monto'] as num).toDouble()), textAlign: pw.TextAlign.right, style: const pw.TextStyle(fontSize: 9))),
+              ]),
+            )),
+        pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Total ventas:', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(total), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold))]),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Com. Servicios (50%):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(servCom), style: const pw.TextStyle(fontSize: 10))]),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Com. Productos (\$ fijo):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(prodCom), style: const pw.TextStyle(fontSize: 10))]),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Comision total:', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(servCom + prodCom), style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold))]),
+        pw.SizedBox(height: 6 * PdfPageFormat.mm),
+        pw.Row(children: [pw.Expanded(child: pw.Column(children: [pw.Divider(), pw.Text('Firma Cajero', style: const pw.TextStyle(fontSize: 9), textAlign: pw.TextAlign.center)])), pw.SizedBox(width: 4 * PdfPageFormat.mm), pw.Expanded(child: pw.Column(children: [pw.Divider(), pw.Text('Firma Admin', style: const pw.TextStyle(fontSize: 9), textAlign: pw.TextAlign.center)]))]),
+      ]),
+    ));
+    await Printing.layoutPdf(onLayout: (f) async => pdf.save(), name: 'Informe-$barberName-${DateFormat('yyyyMMdd').format(_selectedDate)}.pdf');
+  }
+
   Future<void> _printCuadratura(String folio) async {
     final pdf = pw.Document();
     pdf.addPage(pw.Page(
@@ -468,8 +662,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ],
         pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
         pw.Text('POR BARBERO', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
-        ..._barberTotals.entries.map((e) => pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text(e.key, style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(e.value), style: const pw.TextStyle(fontSize: 10))])),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Comisiones del día:', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_totalCommissionsDay), style: const pw.TextStyle(fontSize: 10))]),
+        ..._barberTotals.entries.map((e) {
+          final prodCom = _barberProductCommissions[e.key] ?? 0;
+          final servCom = _barberServiceCommissions[e.key] ?? 0;
+          return pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('${e.key}  •  Com. Prod. ${SettingsService.formatCurrency(prodCom)}  •  Com. Serv. ${SettingsService.formatCurrency(servCom)}', style: const pw.TextStyle(fontSize: 9)), pw.Text(SettingsService.formatCurrency(e.value), style: const pw.TextStyle(fontSize: 10))]);
+        }),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Comisiones Servicios (50%):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_totalServiceCommissions), style: const pw.TextStyle(fontSize: 10))]),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Comisiones Productos (\$ fijo):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_totalProductCommissions), style: const pw.TextStyle(fontSize: 10))]),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Comisiones del día (total):', style: const pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(_totalCommissionsDay), style: const pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold))]),
         pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Vuelto:', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_totalChange), style: const pw.TextStyle(fontSize: 10))]),
         pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
         pw.Text('CUADRATURA', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
@@ -600,18 +800,31 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 if (_barberTotals.isEmpty)
                   Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: const Color(0xFF141414), borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white10)), child: const Text('No hay datos para esta fecha', style: TextStyle(color: Colors.white54)))
                 else
-                  ..._barberTotals.entries.map((entry) => Container(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        decoration: BoxDecoration(color: const Color(0xFF141414), borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white.withOpacity(0.05)), boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 10, offset: const Offset(0, 4))]),
-                        child: Material(
-                          type: MaterialType.transparency,
-                          child: ListTile(
-                            leading: CircleAvatar(backgroundColor: const Color(0xFFD4AF37).withOpacity(0.15), child: Text(entry.key.isNotEmpty ? entry.key[0].toUpperCase() : '?', style: const TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.bold))),
-                            title: Text(entry.key, style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white, fontSize: 14)),
-                            trailing: Text(SettingsService.formatCurrency(entry.value), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF10B981))),
+                  ..._barberTotals.entries.map((entry) {
+                    final prodCom = _barberProductCommissions[entry.key] ?? 0;
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      decoration: BoxDecoration(color: const Color(0xFF141414), borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white.withOpacity(0.05)), boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 10, offset: const Offset(0, 4))]),
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: InkWell(
+                          onTap: () => _showBarberDetail(entry.key),
+                          borderRadius: BorderRadius.circular(14),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                            child: Row(children: [
+                              CircleAvatar(backgroundColor: const Color(0xFFD4AF37).withOpacity(0.15), child: Text(entry.key.isNotEmpty ? entry.key[0].toUpperCase() : '?', style: const TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.bold))),
+                              const SizedBox(width: 12),
+                              Expanded(child: Text(entry.key, style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white, fontSize: 14))),
+                              Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), decoration: BoxDecoration(color: const Color(0xFFF59E0B).withOpacity(0.12), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFF59E0B).withOpacity(0.3))), child: Text('Com. Prod.: ${SettingsService.formatCurrency(prodCom)}', style: const TextStyle(color: Color(0xFFF59E0B), fontSize: 11, fontWeight: FontWeight.bold))),
+                              const SizedBox(width: 10),
+                              Text(SettingsService.formatCurrency(entry.value), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF10B981))),
+                            ]),
                           ),
                         ),
-                      )),
+                      ),
+                    );
+                  }),
                 const SizedBox(height: 24),
                 const Text('Movimientos de Caja  -  Entradas / Salidas', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
                 const SizedBox(height: 8),
