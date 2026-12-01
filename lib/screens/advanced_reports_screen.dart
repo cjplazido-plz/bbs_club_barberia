@@ -35,6 +35,11 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
   double _averageTicket = 0;
   double _totalCommissions = 0;
   double _netProfit = 0;
+  // FIX FOLIO + PROPINA + COM PRODUCTOS: desglose real
+  double _totalTips = 0;
+  double _totalServiceCommissions = 0;
+  double _totalProductCommissions = 0;
+  double _salesSinPropina = 0;
   
   List<Map<String, dynamic>> _paymentMethods = [];
   List<Map<String, dynamic>> _topServices = [];
@@ -97,6 +102,15 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
     }
   }
 
+  // FOLIO REAL: transactions.folio (ej. 2000, 2001). Antes usaba el id recortado (ej. 306878)
+  // que no coincide con Historial / ticket / caja. Solo si la venta vieja no tiene folio se cae al id recortado.
+  String _folioReal(Map<String, dynamic> tr) {
+    final f = (tr['folio'] ?? '').toString().trim();
+    if (f.isNotEmpty) return f;
+    final rawId = (tr['id'] ?? '').toString();
+    return rawId.length > 6 ? rawId.substring(rawId.length - 6).toUpperCase() : rawId.toUpperCase();
+  }
+
   Future<void> _loadReportData({bool showLoading = true}) async { 
     if (showLoading) setState(() => _isLoading = true); 
     try {
@@ -121,6 +135,7 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
       if (_searchQuery.trim().isNotEmpty) {
         final q = _searchQuery.trim().toLowerCase();
         transList = transList.where((tr) => 
+          (tr['folio'] ?? '').toString().toLowerCase().contains(q) ||
           (tr['id'] ?? '').toString().toLowerCase().contains(q) || 
           (tr['barber_name'] ?? '').toString().toLowerCase().contains(q) || 
           (tr['cashier_name'] ?? '').toString().toLowerCase().contains(q) || 
@@ -132,6 +147,9 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
       _allTransactions = List<Map<String, dynamic>>.from(transList);
       _filteredDetail = [];
       _totalCommissions = 0;
+      _totalTips = 0;
+      _totalServiceCommissions = 0;
+      _totalProductCommissions = 0;
       _totalSales = transList.fold(0.0, (sum, t) => sum + ((t['total'] as num?)?.toDouble() ?? 0.0));
       _totalTransactions = transList.length.toDouble();
       
@@ -144,33 +162,60 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
 
         final items = List<Map<String, dynamic>>.from(t['transaction_items'] ?? []);
         for (var item in items) {
-          // FIX CANTIDAD CORREGIDO: igual que Comisiones, no multiplicar a ciegas.
-          // En BD hay mezcla: la fila 2x 12000 que se corrigio a 12000 ya esta en total, otras estan por unidad (6000).
-          // Solo se corrige si lo guardado es menor al total esperado (precio*qty*50%).
+          final _sNameA = (item['service_name'] ?? '').toString().toLowerCase().trim();
+          final _sIdA = (item['service_id'] ?? '').toString().toLowerCase().trim();
+          final _isTipA = _sNameA == 'propina' || _sIdA == 'propina';
+          final _typeA = (item['item_type'] ?? 'service').toString().toLowerCase().trim();
+          final _isProdA = _typeA == 'product' || (_typeA != 'service' && item['product_name'] != null);
           final _qtyA = (item['quantity'] as num?)?.toInt() ?? 1;
           final _priceA = (item['price_at_moment'] as num?)?.toDouble() ?? 0.0;
           final _storedA = (item['commission_earned'] as num?)?.toDouble() ?? 0.0;
-          final _expectedA = _priceA * _qtyA * 0.5;
-          final _commA = (_qtyA > 1 && _storedA < _expectedA * 0.9) ? _expectedA : _storedA;
+          final _itemTotalA = _priceA * _qtyA;
+          // PROPINA: 100% barbero, NO es venta ni comision. Se acumula aparte.
+          if (_isTipA) {
+            _totalTips += _itemTotalA;
+            _filteredDetail.add({
+              'service': 'Propina',
+              'barber': item['barber_name'] ?? t['barber_name'] ?? 'Sin barbero',
+              'qty': item['quantity'],
+              'total': _itemTotalA,
+              'commission': 0.0,
+              'isTip': true,
+              'isProduct': false,
+              'folio': _folioReal(t),
+            });
+            continue;
+          }
+          // COMISION: Productos = $ fijo guardado, SIN correccion 50%. Servicios = 50% con correccion por cantidad.
+          final double _commA;
+          if (_isProdA) {
+            _commA = _storedA;
+            _totalProductCommissions += _commA;
+          } else {
+            final _expectedA = _priceA * _qtyA * 0.5;
+            _commA = (_qtyA > 1 && _storedA < _expectedA * 0.9) ? _expectedA : _storedA;
+            _totalServiceCommissions += _commA;
+          }
           _totalCommissions += _commA;
-          
           final itemName = item['service_name'] ?? item['product_name'] ?? 'Item';
-          final itemTotal = (item['price_at_moment'] as num).toDouble() * (item['quantity'] as num).toInt();
-          
-          servicesMap[itemName] = (servicesMap[itemName] ?? 0.0) + itemTotal;
-
+          servicesMap[itemName] = (servicesMap[itemName] ?? 0.0) + _itemTotalA;
           _filteredDetail.add({
             'service': itemName,
             'barber': item['barber_name'] ?? 'Sin barbero',
             'qty': item['quantity'],
-            'total': itemTotal,
-            'commission': _commA, // FIX CANTIDAD CORREGIDO: ya viene corregido arriba, no multiplicar de nuevo
+            'total': _itemTotalA,
+            'commission': _commA,
+            'isTip': false,
+            'isProduct': _isProdA,
+            'folio': _folioReal(t),
           });
         }
       }
       
       _averageTicket = _totalTransactions > 0 ? _totalSales / _totalTransactions : 0.0;
-      _netProfit = _totalSales - _totalCommissions;
+      _salesSinPropina = _totalSales - _totalTips;
+      // Ganancia neta = ventas sin propina - comisiones. La propina NO es ganancia de la tienda.
+      _netProfit = _salesSinPropina - _totalCommissions;
 
       var sortedServices = servicesMap.entries.map((e) => {'name': e.key, 'total': e.value}).toList();
       sortedServices.sort((a, b) => (b['total'] as double).compareTo(a['total'] as double));
@@ -202,10 +247,15 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
               Text('Período: ${DateFormat('dd/MM/yyyy').format(_startDate)} - ${DateFormat('dd/MM/yyyy').format(_endDate)}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
               const Divider(color: Colors.white10),
               _buildCierreRow('Ventas Totales', SettingsService.formatCurrency(_totalSales), isBold: true),
+              _buildCierreRow('Propinas (incluidas en total)', SettingsService.formatCurrency(_totalTips)),
+              _buildCierreRow('Ventas sin propina', SettingsService.formatCurrency(_salesSinPropina)),
               _buildCierreRow('Transacciones', '${_totalTransactions.toInt()}'),
               _buildCierreRow('Ticket Promedio', SettingsService.formatCurrency(_averageTicket)),
               const Divider(color: Colors.white10),
+              _buildCierreRow('Comisiones Servicios (50%)', SettingsService.formatCurrency(_totalServiceCommissions)),
+              _buildCierreRow('Comisiones Productos (\$ fijo)', SettingsService.formatCurrency(_totalProductCommissions)),
               _buildCierreRow('Comisiones Generadas', SettingsService.formatCurrency(_totalCommissions), isRed: true),
+              _buildCierreRow('Total a pagar a barberos (Com. + Propinas)', SettingsService.formatCurrency(_totalCommissions + _totalTips), isBold: true),
               _buildCierreRow('Ganancia Neta', SettingsService.formatCurrency(_netProfit), isGreen: true, isBold: true),
             ],
           ),
@@ -344,7 +394,17 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
                 _buildPdfSummaryBox('VENTAS TOTALES', SettingsService.formatCurrency(_totalSales)),
+                _buildPdfSummaryBox('PROPINAS', SettingsService.formatCurrency(_totalTips)),
+                _buildPdfSummaryBox('VENTAS SIN PROPINA', SettingsService.formatCurrency(_salesSinPropina)),
                 _buildPdfSummaryBox('TRANSACCIONES', '${_totalTransactions.toInt()}'),
+              ],
+            ),
+            pw.SizedBox(height: 10),
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                _buildPdfSummaryBox('COM. SERVICIOS (50%)', SettingsService.formatCurrency(_totalServiceCommissions)),
+                _buildPdfSummaryBox('COM. PRODUCTOS (\$ fijo)', SettingsService.formatCurrency(_totalProductCommissions)),
                 _buildPdfSummaryBox('COMISIONES', SettingsService.formatCurrency(_totalCommissions)),
                 _buildPdfSummaryBox('GANANCIA NETA', SettingsService.formatCurrency(_netProfit)),
               ],
@@ -355,27 +415,46 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
             pw.SizedBox(height: 8),
             
             pw.TableHelper.fromTextArray(
-              headers: ['Folio', 'Fecha', 'Barbero', 'Cliente', 'Items', 'Forma Pago', 'Total'],
+              headers: ['Folio', 'Fecha', 'Barbero', 'Cliente', 'Items', 'Forma Pago', 'Propina', 'Comision', 'Total'],
               data: _allTransactions.map((t) {
                 final items = List<Map<String, dynamic>>.from(t['transaction_items'] ?? []);
                 final itemsStr = items.map((i) => "${i['quantity']}x ${i['service_name'] ?? i['product_name']}").join(', ');
-                
-                final rawId = t['id'].toString();
-                final shortId = rawId.length > 6 ? rawId.substring(rawId.length - 6).toUpperCase() : rawId.toUpperCase();
-
+                // FOLIO REAL, no id recortado. Propina y comision por venta para que cuadre con Caja.
+                double _tipTr = 0;
+                double _comTr = 0;
+                for (final _it in items) {
+                  final _n = (_it['service_name'] ?? '').toString().toLowerCase().trim();
+                  final _id = (_it['service_id'] ?? '').toString().toLowerCase().trim();
+                  final _qty = (_it['quantity'] as num?)?.toInt() ?? 1;
+                  final _pr = (_it['price_at_moment'] as num?)?.toDouble() ?? 0;
+                  if (_n == 'propina' || _id == 'propina') {
+                    _tipTr += _pr * _qty;
+                  } else {
+                    final _type = (_it['item_type'] ?? 'service').toString().toLowerCase().trim();
+                    final _isProd = _type == 'product' || (_type != 'service' && _it['product_name'] != null);
+                    final _stored = (_it['commission_earned'] as num?)?.toDouble() ?? 0;
+                    if (_isProd) {
+                      _comTr += _stored;
+                    } else {
+                      final _exp = _pr * _qty * 0.5;
+                      _comTr += (_qty > 1 && _stored < _exp * 0.9) ? _exp : _stored;
+                    }
+                  }
+                }
                 String barberName = t['barber_name']?.toString() ?? '';
                 if (barberName.isEmpty) {
                   final itemBarbers = items.map((i) => i['barber_name']?.toString()).where((b) => b != null && b.isNotEmpty).toSet().toList();
                   barberName = itemBarbers.isNotEmpty ? itemBarbers.join(', ') : '';
                 }
-
                 return [
-                  shortId, 
+                  _folioReal(t),
                   DateFormat('dd/MM/yy HH:mm').format(DateTime.parse(t['created_at'])),
-                  barberName, 
+                  barberName,
                   t['client_name'] ?? 'Consumidor Final',
-                  itemsStr.length > 30 ? '${itemsStr.substring(0, 30)}...' : itemsStr, 
+                  itemsStr.length > 30 ? '${itemsStr.substring(0, 30)}...' : itemsStr,
                   _formatMethod(t['payment_method']?.toString() ?? 'cash'),
+                  SettingsService.formatCurrency(_tipTr),
+                  SettingsService.formatCurrency(_comTr),
                   SettingsService.formatCurrency((t['total'] as num).toDouble()),
                 ];
               }).toList(),
@@ -393,7 +472,9 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
                 3: pw.Alignment.centerLeft,
                 4: pw.Alignment.centerLeft,
                 5: pw.Alignment.centerLeft,
-                6: pw.Alignment.centerRight, 
+                6: pw.Alignment.centerRight,
+                7: pw.Alignment.centerRight,
+                8: pw.Alignment.centerRight,
               },
             ),
           ];
@@ -441,8 +522,13 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
     Sheet s = excel['Reporte'];
     s.appendRow([TextCellValue('BBS Club - Reporte ${DateFormat('dd/MM/yyyy').format(_startDate)} - ${DateFormat('dd/MM/yyyy').format(_endDate)}')]);
     s.appendRow([TextCellValue('Total Ventas'), TextCellValue(_totalSales.toString())]);
+    s.appendRow([TextCellValue('Propinas'), TextCellValue(_totalTips.toString())]);
+    s.appendRow([TextCellValue('Ventas sin propina'), TextCellValue(_salesSinPropina.toString())]);
     s.appendRow([TextCellValue('Transacciones'), TextCellValue(_totalTransactions.toString())]);
+    s.appendRow([TextCellValue('Comisiones Servicios (50%)'), TextCellValue(_totalServiceCommissions.toString())]);
+    s.appendRow([TextCellValue('Comisiones Productos (\$ fijo)'), TextCellValue(_totalProductCommissions.toString())]);
     s.appendRow([TextCellValue('Comisiones'), TextCellValue(_totalCommissions.toString())]);
+    s.appendRow([TextCellValue('Total a pagar a barberos (Com. + Propinas)'), TextCellValue((_totalCommissions + _totalTips).toString())]);
     s.appendRow([TextCellValue('Ganancia Neta'), TextCellValue(_netProfit.toString())]);
     final b = excel.save();
     if (b != null) await Printing.sharePdf(bytes: Uint8List.fromList(b), filename: 'reporte_bbs_${DateFormat('ddMMyyyy').format(DateTime.now())}.xlsx');
@@ -694,20 +780,44 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
         LayoutBuilder(
           builder: (context, constraints) {
             if (constraints.maxWidth > 600) {
-              return Row(children: [
-                Expanded(child: _buildSummaryCard('💵 Ventas', SettingsService.formatCurrency(_totalSales), const Color(0xFF38BDF8))),
-                const SizedBox(width: 12),
-                Expanded(child: _buildSummaryCard('💰 Comisiones', SettingsService.formatCurrency(_totalCommissions), const Color(0xFFF59E0B))),
-                const SizedBox(width: 12),
-                Expanded(child: _buildSummaryCard('📈 Ganancia Neta', SettingsService.formatCurrency(_netProfit), const Color(0xFF10B981))),
+              return Column(children: [
+                Row(children: [
+                  Expanded(child: _buildSummaryCard('Ventas', SettingsService.formatCurrency(_totalSales), const Color(0xFF38BDF8))),
+                  const SizedBox(width: 12),
+                  Expanded(child: _buildSummaryCard('Propinas', SettingsService.formatCurrency(_totalTips), const Color(0xFFFBBF24))),
+                  const SizedBox(width: 12),
+                  Expanded(child: _buildSummaryCard('Comisiones', SettingsService.formatCurrency(_totalCommissions), const Color(0xFFF59E0B))),
+                  const SizedBox(width: 12),
+                  Expanded(child: _buildSummaryCard('Ganancia Neta', SettingsService.formatCurrency(_netProfit), const Color(0xFF10B981))),
+                ]),
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(child: _buildSummaryCard('Com. Servicios (50%)', SettingsService.formatCurrency(_totalServiceCommissions), const Color(0xFFF59E0B))),
+                  const SizedBox(width: 12),
+                  Expanded(child: _buildSummaryCard('Com. Productos (\$ fijo)', SettingsService.formatCurrency(_totalProductCommissions), const Color(0xFFF59E0B))),
+                  const SizedBox(width: 12),
+                  Expanded(child: _buildSummaryCard('Ventas sin propina', SettingsService.formatCurrency(_salesSinPropina), const Color(0xFF38BDF8))),
+                  const SizedBox(width: 12),
+                  Expanded(child: _buildSummaryCard('A pagar barberos', SettingsService.formatCurrency(_totalCommissions + _totalTips), const Color(0xFF10B981))),
+                ]),
               ]);
             }
             return Column(children: [
-              _buildSummaryCard('💵 Ventas', SettingsService.formatCurrency(_totalSales), const Color(0xFF38BDF8)),
+              _buildSummaryCard('Ventas', SettingsService.formatCurrency(_totalSales), const Color(0xFF38BDF8)),
               const SizedBox(height: 10),
-              _buildSummaryCard('💰 Comisiones', SettingsService.formatCurrency(_totalCommissions), const Color(0xFFF59E0B)),
+              _buildSummaryCard('Propinas', SettingsService.formatCurrency(_totalTips), const Color(0xFFFBBF24)),
               const SizedBox(height: 10),
-              _buildSummaryCard('📈 Ganancia Neta', SettingsService.formatCurrency(_netProfit), const Color(0xFF10B981)),
+              _buildSummaryCard('Ventas sin propina', SettingsService.formatCurrency(_salesSinPropina), const Color(0xFF38BDF8)),
+              const SizedBox(height: 10),
+              _buildSummaryCard('Comisiones Servicios (50%)', SettingsService.formatCurrency(_totalServiceCommissions), const Color(0xFFF59E0B)),
+              const SizedBox(height: 10),
+              _buildSummaryCard('Comisiones Productos (\$ fijo)', SettingsService.formatCurrency(_totalProductCommissions), const Color(0xFFF59E0B)),
+              const SizedBox(height: 10),
+              _buildSummaryCard('Comisiones', SettingsService.formatCurrency(_totalCommissions), const Color(0xFFF59E0B)),
+              const SizedBox(height: 10),
+              _buildSummaryCard('Total a pagar a barberos', SettingsService.formatCurrency(_totalCommissions + _totalTips), const Color(0xFF10B981)),
+              const SizedBox(height: 10),
+              _buildSummaryCard('Ganancia Neta', SettingsService.formatCurrency(_netProfit), const Color(0xFF10B981)),
             ]);
           }
         ),
@@ -798,7 +908,7 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
                     children: [
                       Text(d['service'].toString(), style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 2),
-                      Text('${d['barber']} • x${d['qty']}', style: const TextStyle(color: Colors.white54, fontSize: 11)),
+                      Text('Folio ${d['folio'] ?? ''} - ${d['barber']} - x${d['qty']}${(d['isTip'] == true) ? ' - Propina 100% barbero' : ((d['isProduct'] == true) ? ' - Producto (\$ fijo)' : ' - Servicio (50%)')}', style: const TextStyle(color: Colors.white54, fontSize: 11)),
                     ]
                   )
                 ), 
@@ -806,7 +916,7 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(SettingsService.formatCurrency((d['total'] as num).toDouble()), style: const TextStyle(color: Color(0xFF10B981), fontWeight: FontWeight.bold, fontSize: 13)),
-                    Text('Com: ${SettingsService.formatCurrency((d['commission'] as num).toDouble())}', style: const TextStyle(color: Color(0xFFF59E0B), fontSize: 11, fontWeight: FontWeight.w600)),
+                    Text((d['isTip'] == true) ? 'Propina 100%' : 'Com: ${SettingsService.formatCurrency((d['commission'] as num).toDouble())}', style: TextStyle(color: (d['isTip'] == true) ? const Color(0xFFFBBF24) : const Color(0xFFF59E0B), fontSize: 11, fontWeight: FontWeight.w600)),
                   ]
                 )
               ]

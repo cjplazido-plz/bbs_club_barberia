@@ -698,6 +698,25 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
 
+  // TICKET 80mm: fila que envuelve la etiqueta en vez de cortarla.
+  // Antes: pw.Row(spaceBetween, [Text(label), Text(value)]) - si la etiqueta era larga
+  // ("Total a pagar a barberos (Comisiones + Propinas):") se cortaba en "Propin".
+  // Ahora: Expanded en la etiqueta para que haga salto de linea, y sin caracteres que el PDF no tiene.
+  // En PDF NO usar: bullet (•), check (✓), emojis (💵, ➕, etc.) - salen como cuadritos.
+  pw.Widget _ticketRow(String label, String value, {bool bold = false}) {
+    return pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(vertical: 1),
+      child: pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Expanded(child: pw.Text(label, style: pw.TextStyle(fontSize: 10, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal))),
+          pw.SizedBox(width: 4),
+          pw.Text(value, style: pw.TextStyle(fontSize: 10, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal)),
+        ],
+      ),
+    );
+  }
+
   Future<void> _printBarberDetail(String barberName, List<Map<String, dynamic>> rows) async {
     final total = rows.fold(0.0, (s, r) => s + ((r['monto'] as num).toDouble()));
     final tipsRows = _barberTipsRows(barberName);
@@ -709,8 +728,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
       pageFormat: const PdfPageFormat(80 * PdfPageFormat.mm, double.infinity, marginLeft: 2 * PdfPageFormat.mm, marginRight: 2 * PdfPageFormat.mm, marginTop: 3 * PdfPageFormat.mm, marginBottom: 3 * PdfPageFormat.mm),
       build: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.center, children: [
         pw.Text((SettingsService.shopName.isNotEmpty ? SettingsService.shopName : 'BBS CLUB').toUpperCase(), style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.center),
-        pw.Text('INFORME POR BARBERO - CUADRE DE CAJA', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
-        pw.Text('$barberName  •  ${DateFormat('dd/MM/yyyy').format(_selectedDate)}', style: const pw.TextStyle(fontSize: 10)),
+        pw.Text('INFORME POR BARBERO - CUADRE DE CAJA', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.center),
+        pw.Text('$barberName - ${DateFormat('dd/MM/yyyy').format(_selectedDate)}', style: const pw.TextStyle(fontSize: 10)),
         pw.Text('${rows.length} ventas', style: const pw.TextStyle(fontSize: 9)),
         pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
         pw.Row(children: [
@@ -730,7 +749,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               ]),
             )),
         pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Total ventas (sin propina):', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(total), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold))]),
+        _ticketRow('Total ventas (sin propina):', SettingsService.formatCurrency(total), bold: true),
         pw.Text('PROPINAS (100% barbero)', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
         if (tipsRows.isEmpty) pw.Text('Sin propinas este dia.', style: const pw.TextStyle(fontSize: 9)),
         ...tipsRows.map((r) => pw.Padding(
@@ -743,11 +762,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
               ]),
             )),
         pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Total propinas:', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(tipsTotal), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Com. Servicios (50%):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(servCom), style: const pw.TextStyle(fontSize: 10))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Com. Productos (\$ fijo):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(prodCom), style: const pw.TextStyle(fontSize: 10))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Comision total:', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(servCom + prodCom), style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Total a pagar (Comision + Propinas):', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(servCom + prodCom + tipsTotal), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold))]),
+        _ticketRow('Total propinas:', SettingsService.formatCurrency(tipsTotal), bold: true),
+        _ticketRow('Com. Servicios (50%):', SettingsService.formatCurrency(servCom)),
+        _ticketRow('Com. Productos (\$ fijo):', SettingsService.formatCurrency(prodCom)),
+        _ticketRow('Comision total:', SettingsService.formatCurrency(servCom + prodCom), bold: true),
+        _ticketRow('Total a pagar:', SettingsService.formatCurrency(servCom + prodCom + tipsTotal), bold: true),
+        pw.Text('(Comision + Propinas)', style: const pw.TextStyle(fontSize: 8)),
         pw.SizedBox(height: 6 * PdfPageFormat.mm),
         pw.Row(children: [pw.Expanded(child: pw.Column(children: [pw.Divider(), pw.Text('Firma Cajero', style: const pw.TextStyle(fontSize: 9), textAlign: pw.TextAlign.center)])), pw.SizedBox(width: 4 * PdfPageFormat.mm), pw.Expanded(child: pw.Column(children: [pw.Divider(), pw.Text('Firma Admin', style: const pw.TextStyle(fontSize: 9), textAlign: pw.TextAlign.center)]))]),
       ]),
@@ -762,62 +782,72 @@ class _ReportsScreenState extends State<ReportsScreen> {
       build: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.center, children: [
         pw.Text((SettingsService.shopName.isNotEmpty ? SettingsService.shopName : 'BBS CLUB').toUpperCase(), style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.center),
         pw.Text('CUADRATURA DE CAJA', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
-        // MODIFICADO: Fecha seleccionada
         pw.Text('Resumen del dia - ${DateFormat('dd/MM/yyyy').format(_selectedDate)}', style: const pw.TextStyle(fontSize: 9)),
         pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Folio:', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(folio, style: const pw.TextStyle(fontSize: 9))]),
-        // MODIFICADO: Fecha seleccionada
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Fecha:', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(DateFormat('dd/MM/yyyy HH:mm').format(_selectedDate), style: const pw.TextStyle(fontSize: 10))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Ventas:', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text('$_dayTransactions ventas', style: const pw.TextStyle(fontSize: 10))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Total del día:', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(_dayTotal), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Propinas del día (incluidas en total):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_totalTipsDay), style: const pw.TextStyle(fontSize: 10))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Ventas sin propina:', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_dayTotal - _totalTipsDay), style: const pw.TextStyle(fontSize: 10))]),
-        if (_anuladasCount > 0) pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Anuladas (no cuentan):', style: const pw.TextStyle(fontSize: 10)), pw.Text('$_anuladasCount - ${SettingsService.formatCurrency(_anuladasTotal)}', style: const pw.TextStyle(fontSize: 10))]),
+        _ticketRow('Folio:', folio, bold: true),
+        _ticketRow('Fecha:', DateFormat('dd/MM/yyyy HH:mm').format(_selectedDate), bold: true),
+        _ticketRow('Ventas:', '$_dayTransactions ventas', bold: true),
+        _ticketRow('Total del dia:', SettingsService.formatCurrency(_dayTotal), bold: true),
+        _ticketRow('Propinas del dia (incluidas en total):', SettingsService.formatCurrency(_totalTipsDay)),
+        _ticketRow('Ventas sin propina:', SettingsService.formatCurrency(_dayTotal - _totalTipsDay)),
+        if (_anuladasCount > 0) _ticketRow('Anuladas (no cuentan):', '$_anuladasCount - ${SettingsService.formatCurrency(_anuladasTotal)}'),
         if (_movimientos.isNotEmpty) ...[
           pw.Text('MOVIMIENTOS DE CAJA', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
-          ..._movimientos.map((m) => pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('${m['tipo'] == 'entrada' ? '+' : '-'} ${m['categoria']} ${m['folio']}', style: const pw.TextStyle(fontSize: 9)), pw.Text(SettingsService.formatCurrency((m['monto'] as num).toDouble()), style: const pw.TextStyle(fontSize: 9))])),
+          ..._movimientos.map((m) => _ticketRow('${m['tipo'] == 'entrada' ? '+' : '-'} ${m['categoria']} ${m['folio']}', SettingsService.formatCurrency((m['monto'] as num).toDouble()))),
         ],
         pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
-        pw.Text('POR MÉTODO DE PAGO', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
-        ..._paymentAmounts.entries.map((e) => pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('${_formatPaymentMethod(e.key)} (${_paymentMethods[e.key] ?? 0})', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(e.value), style: const pw.TextStyle(fontSize: 10))])),
+        pw.Text('POR METODO DE PAGO', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
+        ..._paymentAmounts.entries.map((e) => _ticketRow('${_formatPaymentMethod(e.key)} (${_paymentMethods[e.key] ?? 0})', SettingsService.formatCurrency(e.value))),
         if (_mixedBreakdown.isNotEmpty) ...[
           pw.Text('Desglose Mixto:', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
-          ..._mixedBreakdown.entries.map((e) => pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('  Mixto - ${_formatPaymentMethod(e.key)}', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(e.value), style: const pw.TextStyle(fontSize: 10))])),
+          ..._mixedBreakdown.entries.map((e) => _ticketRow('Mixto - ${_formatPaymentMethod(e.key)}', SettingsService.formatCurrency(e.value))),
         ],
         pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
         pw.Text('POR BARBERO', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
+        // POR BARBERO en 2 lineas por barbero: antes era 1 fila larguisima que se cortaba y el bullet salia como cuadrito.
         ..._barberTotals.entries.map((e) {
           final prodCom = _barberProductCommissions[e.key] ?? 0;
           final servCom = _barberServiceCommissions[e.key] ?? 0;
           final tips = _barberTips[e.key] ?? 0;
-          return pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('${e.key}  •  Propinas ${SettingsService.formatCurrency(tips)}  •  Com. Prod. ${SettingsService.formatCurrency(prodCom)}  •  Com. Serv. ${SettingsService.formatCurrency(servCom)}', style: const pw.TextStyle(fontSize: 9)), pw.Text(SettingsService.formatCurrency(e.value), style: const pw.TextStyle(fontSize: 10))]);
+          return pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              _ticketRow('${e.key} - Ventas:', SettingsService.formatCurrency(e.value), bold: true),
+              pw.Padding(
+                padding: const pw.EdgeInsets.only(left: 6),
+                child: pw.Text('Propinas ${SettingsService.formatCurrency(tips)} - Com. Prod. ${SettingsService.formatCurrency(prodCom)} - Com. Serv. ${SettingsService.formatCurrency(servCom)}', style: const pw.TextStyle(fontSize: 9)),
+              ),
+              pw.SizedBox(height: 2),
+            ],
+          );
         }),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Comisiones Servicios (50%):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_totalServiceCommissions), style: const pw.TextStyle(fontSize: 10))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Comisiones Productos (\$ fijo):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_totalProductCommissions), style: const pw.TextStyle(fontSize: 10))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Comisiones del día (total):', style: const pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(_totalCommissionsDay), style: const pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Propinas del día (100% barbero):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_totalTipsDay), style: const pw.TextStyle(fontSize: 10))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Total a pagar a barberos (Comisiones + Propinas):', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(_totalCommissionsDay + _totalTipsDay), style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Vuelto:', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_totalChange), style: const pw.TextStyle(fontSize: 10))]),
+        _ticketRow('Comisiones Servicios (50%):', SettingsService.formatCurrency(_totalServiceCommissions)),
+        _ticketRow('Comisiones Productos (\$ fijo):', SettingsService.formatCurrency(_totalProductCommissions)),
+        _ticketRow('Comisiones del dia (total):', SettingsService.formatCurrency(_totalCommissionsDay), bold: true),
+        _ticketRow('Propinas del dia (100% barbero):', SettingsService.formatCurrency(_totalTipsDay)),
+        _ticketRow('Total a pagar a barberos:', SettingsService.formatCurrency(_totalCommissionsDay + _totalTipsDay), bold: true),
+        pw.Text('(Comisiones + Propinas)', style: const pw.TextStyle(fontSize: 8)),
+        _ticketRow('Vuelto:', SettingsService.formatCurrency(_totalChange)),
         pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
         pw.Text('CUADRATURA', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Fondo inicial:', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_fondoInicial), style: const pw.TextStyle(fontSize: 10))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Gastos / retiros:', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_gastosDia), style: const pw.TextStyle(fontSize: 10))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Efectivo que SALE (retiro/entrega):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_salidaEfectivo), style: const pw.TextStyle(fontSize: 10))]),
-        if (_ajusteDiferencia.abs() >= 0.5) pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Sobrante sacado (ajuste):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_ajusteDiferencia), style: const pw.TextStyle(fontSize: 10))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Efectivo contado:', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_efectivoContado), style: const pw.TextStyle(fontSize: 10))]),
+        _ticketRow('Fondo inicial:', SettingsService.formatCurrency(_fondoInicial)),
+        _ticketRow('Gastos / retiros:', SettingsService.formatCurrency(_gastosDia)),
+        _ticketRow('Efectivo que SALE:', SettingsService.formatCurrency(_salidaEfectivo)),
+        pw.Text('(retiro / entrega)', style: const pw.TextStyle(fontSize: 8)),
+        if (_ajusteDiferencia.abs() >= 0.5) _ticketRow('Sobrante sacado (ajuste):', SettingsService.formatCurrency(_ajusteDiferencia)),
+        _ticketRow('Efectivo contado:', SettingsService.formatCurrency(_efectivoContado)),
         pw.SizedBox(height: 3 * PdfPageFormat.mm),
         pw.Container(padding: pw.EdgeInsets.symmetric(vertical: 3 * PdfPageFormat.mm, horizontal: 3 * PdfPageFormat.mm), decoration: pw.BoxDecoration(border: pw.Border.all(width: 1)), child: pw.Column(children: [
-          pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('EFECTIVO ESPERADO', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(_efectivoEsperado), style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold))]),
-          pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Diferencia:', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_diferencia), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold))]),
+          _ticketRow('EFECTIVO ESPERADO', SettingsService.formatCurrency(_efectivoEsperado), bold: true),
+          _ticketRow('Diferencia:', SettingsService.formatCurrency(_diferencia), bold: true),
           pw.Text(_diferencia.abs() < 0.5 ? 'CUADRA' : (_diferencia > 0 ? 'Sobra' : 'Falta'), style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
         ])),
         pw.SizedBox(height: 6 * PdfPageFormat.mm),
         pw.Row(children: [pw.Expanded(child: pw.Column(children: [pw.Divider(), pw.Text('Firma Cajero', style: const pw.TextStyle(fontSize: 9), textAlign: pw.TextAlign.center)])), pw.SizedBox(width: 4 * PdfPageFormat.mm), pw.Expanded(child: pw.Column(children: [pw.Divider(), pw.Text('Firma Admin', style: const pw.TextStyle(fontSize: 9), textAlign: pw.TextAlign.center)]))]),
         pw.SizedBox(height: 3 * PdfPageFormat.mm),
-        pw.Text('¡Gracias!', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.center),
+        pw.Text('Gracias!', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.center),
       ]),
     ));
-    // MODIFICADO: Nombre del archivo usa la fecha seleccionada
     await Printing.layoutPdf(onLayout: (f) async => pdf.save(), name: 'Cuadratura-Caja-${DateFormat('yyyyMMdd').format(_selectedDate)}.pdf');
   }
 
