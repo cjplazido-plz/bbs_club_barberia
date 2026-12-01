@@ -343,7 +343,12 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
     final productsCount = (barber['products_count'] as int?) ?? 0;
     final commissionServices = (barber['commission_services'] as double?) ?? 0.0;
     final commissionProducts = (barber['commission_products'] as double?) ?? 0.0;
-    final rate = sales > 0 ? (commission / sales * 100) : 0.0;
+    final salesServices = (barber['sales_services'] as double?) ?? 0.0;
+    final salesProducts = (barber['sales_products'] as double?) ?? 0.0;
+    // FIX % 47.4%: se saca el % Total mezclado (servicios 50% + productos $ fijo = 47.4%).
+    // En el detalle queda solo % Servicios (50%) y la comision de productos solo en $.
+    // Ej BRAYAN: Ventas Serv. 128.000 -> 64.000 = 50.0% | Comision Productos = $1.000
+    final rateServices = salesServices > 0 ? (commissionServices / salesServices * 100) : 0.0;
     final period = "${DateFormat('dd/MM/yyyy').format(_startDate)} - ${DateFormat('dd/MM/yyyy').format(_endDate)}";
     final folio = 'COM-${DateTime.now().millisecondsSinceEpoch}';
     showDialog(context: context, builder: (ctx) => Dialog(
@@ -371,8 +376,10 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
             _comprobanteRow('Productos:', '$productsCount productos'),
             _comprobanteRow('Comisión Servicios (50%):', SettingsService.formatCurrency(commissionServices)),
             _comprobanteRow('Comisión Productos (\$ fijo):', SettingsService.formatCurrency(commissionProducts)),
-            _comprobanteRow('Ventas:', SettingsService.formatCurrency(sales)),
-            _comprobanteRow('% Comisión:', '${rate.toStringAsFixed(1)}%'),
+            _comprobanteRow('Ventas Servicios:', SettingsService.formatCurrency(salesServices)),
+            _comprobanteRow('Ventas Productos:', SettingsService.formatCurrency(salesProducts)),
+            _comprobanteRow('Ventas Totales:', SettingsService.formatCurrency(sales)),
+            _comprobanteRow('% Servicios (50%):', '${rateServices.toStringAsFixed(1)}%'),
             const SizedBox(height: 10),
             Container(width: double.infinity, padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12), decoration: BoxDecoration(color: Colors.black, borderRadius: BorderRadius.circular(8)), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('TOTAL A PAGAR', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)), Text(SettingsService.formatCurrency(commission), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18))])),
             const SizedBox(height: 18),
@@ -409,7 +416,9 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
     final productsCount = (barber['products_count'] as int?) ?? 0;
     final commissionServices = (barber['commission_services'] as double?) ?? 0.0;
     final commissionProducts = (barber['commission_products'] as double?) ?? 0.0;
-    final rate = sales > 0 ? (commission / sales * 100) : 0.0;
+    final salesServices = (barber['sales_services'] as double?) ?? 0.0;
+    final salesProducts = (barber['sales_products'] as double?) ?? 0.0;
+    final rateServices = salesServices > 0 ? (commissionServices / salesServices * 100) : 0.0;
     final pdf = pw.Document();
     pdf.addPage(pw.Page(
       pageFormat: const PdfPageFormat(80 * PdfPageFormat.mm, double.infinity, marginLeft: 2 * PdfPageFormat.mm, marginRight: 2 * PdfPageFormat.mm, marginTop: 3 * PdfPageFormat.mm, marginBottom: 3 * PdfPageFormat.mm),
@@ -424,8 +433,12 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
         pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
         pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Barbero:', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)), pw.Text(name, style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold))]),
         pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Servicios:', style: const pw.TextStyle(fontSize: 10)), pw.Text('$count servicios', style: const pw.TextStyle(fontSize: 10))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Ventas:', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(sales), style: const pw.TextStyle(fontSize: 10))]),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('% Comisión:', style: const pw.TextStyle(fontSize: 10)), pw.Text('${rate.toStringAsFixed(1)}%', style: const pw.TextStyle(fontSize: 10))]),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Ventas Servicios:', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(salesServices), style: const pw.TextStyle(fontSize: 10))]),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Ventas Productos:', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(salesProducts), style: const pw.TextStyle(fontSize: 10))]),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Comision Servicios (50%):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(commissionServices), style: const pw.TextStyle(fontSize: 10))]),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Comision Productos (\$ fijo):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(commissionProducts), style: const pw.TextStyle(fontSize: 10))]),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Ventas Totales:', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(sales), style: const pw.TextStyle(fontSize: 10))]),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('% Servicios (50%):', style: const pw.TextStyle(fontSize: 10)), pw.Text('${rateServices.toStringAsFixed(1)}%', style: const pw.TextStyle(fontSize: 10))]),
         pw.SizedBox(height: 3 * PdfPageFormat.mm),
         pw.Container(padding: pw.EdgeInsets.symmetric(vertical: 3 * PdfPageFormat.mm, horizontal: 3 * PdfPageFormat.mm), decoration: pw.BoxDecoration(border: pw.Border.all(width: 1)), child: pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('TOTAL A PAGAR', style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(commission), style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold))])),
         pw.SizedBox(height: 6 * PdfPageFormat.mm),
@@ -480,7 +493,9 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
           final cnt = (b['services_count'] as int?) ?? 0;
           final ventas = (b['total_sales'] as double?) ?? 0.0;
           final comi = (b['total_commission'] as double?) ?? 0.0;
-          final rate = ventas > 0 ? (comi / ventas * 100) : 0.0;
+          final ventasServ = (b['sales_services'] as double?) ?? 0.0;
+          final comiServ = (b['commission_services'] as double?) ?? 0.0;
+          final rateServ = ventasServ > 0 ? (comiServ / ventasServ * 100) : 0.0;
           final shortName = n.length > 22 ? n.substring(0, 22) : n;
           return pw.Column(children: [
             pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
@@ -489,7 +504,7 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
             ]),
             pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
               pw.Text('Ventas: ${SettingsService.formatCurrency(ventas)}', style: pw.TextStyle(font: monoBold, fontSize: rowSize)),
-              pw.Text('${rate.toStringAsFixed(1)}%', style: pw.TextStyle(font: monoBold, fontSize: rowSize)),
+              pw.Text('Serv. ${rateServ.toStringAsFixed(1)}%', style: pw.TextStyle(font: monoBold, fontSize: rowSize)),
             ]),
             pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
               pw.Text('Comision:', style: pw.TextStyle(font: monoBold, fontSize: rowSize, fontWeight: pw.FontWeight.bold)),
