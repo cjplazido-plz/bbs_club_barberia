@@ -34,6 +34,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
   double _totalChange = 0;
   double _totalCashReceived = 0;
   double _totalCommissionsDay = 0;
+  double _totalTipsDay = 0;
+  Map<String, double> _barberTips = {};
+  Map<String, int> _barberTipsCount = {};
   bool _isLoading = true;
   double _fondoInicial = 0;
   double _gastosDia = 0;
@@ -95,6 +98,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
       Map<String, double> barberServCom = {};
       double totalProdCom = 0;
       double totalServCom = 0;
+      double totalTipsDay = 0;
+      Map<String, double> barberTips = {};
+      Map<String, int> barberTipsCount = {};
       Map<String, int> paymentMethods = {};
       Map<String, double> paymentAmounts = {};
       double totalChange = 0;
@@ -115,10 +121,21 @@ class _ReportsScreenState extends State<ReportsScreen> {
         totalCashReceived += (t['cash_received'] as num?)?.toDouble() ?? 0.0;
         final items = List<Map<String, dynamic>>.from(t['transaction_items'] ?? []);
         for (final item in items) {
-          // PROPINA no es comision ni venta de barbero, va en Propinas. Se excluye igual que en Comisiones.
+          // PROPINA: 100% del barbero, NO es venta ni comision. Se acumula aparte para la cuadratura.
+          // Antes se hacia continue y se perdia: el Total del dia si la incluia (porque viene en transactions.total)
+          // pero el Informe por barbero y la cuadratura no la mostraban, por eso Patricio no la veia.
           final _sNameR = (item['service_name'] ?? '').toString().toLowerCase().trim();
           final _sIdR = (item['service_id'] ?? '').toString().toLowerCase().trim();
-          if (_sNameR == 'propina' || _sIdR == 'propina') continue;
+          if (_sNameR == 'propina' || _sIdR == 'propina') {
+            final _tipMonto = ((item['price_at_moment'] as num?)?.toDouble() ?? 0) * ((item['quantity'] as num?)?.toInt() ?? 1);
+            var _tipBarber = (item['barber_name'] ?? '').toString();
+            if (_tipBarber.isEmpty) _tipBarber = (t['barber_name'] ?? '').toString();
+            if (_tipBarber.isEmpty) _tipBarber = 'Desconocido';
+            totalTipsDay += _tipMonto;
+            barberTips[_tipBarber] = (barberTips[_tipBarber] ?? 0) + _tipMonto;
+            barberTipsCount[_tipBarber] = (barberTipsCount[_tipBarber] ?? 0) + ((item['quantity'] as num?)?.toInt() ?? 1);
+            continue;
+          }
           final _typeR = (item['item_type'] ?? 'service').toString().toLowerCase().trim();
           final _isProdR = _typeR == 'product' || (_typeR != 'service' && item['product_name'] != null);
           final _barberR = (item['barber_name'] ?? '').toString();
@@ -189,6 +206,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
         _barberServiceCommissions = barberServCom;
         _totalProductCommissions = totalProdCom;
         _totalServiceCommissions = totalServCom;
+        _totalTipsDay = totalTipsDay;
+        _barberTips = barberTips;
+        _barberTipsCount = barberTipsCount;
         _paymentMethods = paymentMethods;
         _paymentAmounts = paymentAmounts;
         _mixedBreakdown = mixedBreakdown;
@@ -356,6 +376,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
               _cuadRow('Fecha:', DateFormat('dd/MM/yyyy HH:mm').format(_selectedDate)),
               _cuadRow('Ventas del día:', '$_dayTransactions ventas'),
               _cuadRow('Total del día:', SettingsService.formatCurrency(_dayTotal), bold: true),
+              _cuadRow('Propinas del día (incluidas en total):', SettingsService.formatCurrency(_totalTipsDay)),
+              _cuadRow('Ventas sin propina:', SettingsService.formatCurrency(_dayTotal - _totalTipsDay)),
               if (_anuladasCount > 0) _cuadRow('Anuladas (no cuentan):', '$_anuladasCount ventas - ${SettingsService.formatCurrency(_anuladasTotal)}'),
               if (_movimientos.isNotEmpty) ...[
                 const SizedBox(height: 6),
@@ -381,11 +403,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
               ..._barberTotals.entries.map((e) {
                 final prodCom = _barberProductCommissions[e.key] ?? 0;
                 final servCom = _barberServiceCommissions[e.key] ?? 0;
-                return _cuadRow('${e.key}: ${SettingsService.formatCurrency(e.value)}  •  Com. Prod. ${SettingsService.formatCurrency(prodCom)}  •  Com. Serv. ${SettingsService.formatCurrency(servCom)}', '');
+                final tips = _barberTips[e.key] ?? 0;
+                return _cuadRow('${e.key}: ${SettingsService.formatCurrency(e.value)}  •  Propinas ${SettingsService.formatCurrency(tips)}  •  Com. Prod. ${SettingsService.formatCurrency(prodCom)}  •  Com. Serv. ${SettingsService.formatCurrency(servCom)}', '');
               }),
               _cuadRow('Comisiones Servicios (50%):', SettingsService.formatCurrency(_totalServiceCommissions)),
               _cuadRow('Comisiones Productos (\$ fijo):', SettingsService.formatCurrency(_totalProductCommissions)),
               _cuadRow('Comisiones del día (total):', SettingsService.formatCurrency(_totalCommissionsDay)),
+              _cuadRow('Propinas del día (100% barbero, no es comisión):', SettingsService.formatCurrency(_totalTipsDay)),
+              _cuadRow('Total a pagar a barberos (Comisiones + Propinas):', SettingsService.formatCurrency(_totalCommissionsDay + _totalTipsDay)),
               _cuadRow('Vuelto entregado:', SettingsService.formatCurrency(_totalChange)),
               const SizedBox(height: 10),
               const Divider(color: Colors.black26, height: 1),
@@ -532,9 +557,57 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return rows;
   }
 
+  // PROPINAS POR BARBERO: solo items Propina, con folio real, para mostrar en Informe y Cuadratura.
+  List<Map<String, dynamic>> _barberTipsRows(String barberName) {
+    final rows = <Map<String, dynamic>>[];
+    for (final tr in _transactions) {
+      final status = (tr['status'] ?? tr['estado'] ?? 'completed').toString().toLowerCase();
+      if (status == 'anulada' || status == 'anulado' || status == 'cancelled' || status == 'cancelada' || status == 'void') continue;
+      final items = List<Map<String, dynamic>>.from(tr['transaction_items'] ?? []);
+      for (final it in items) {
+        final sName = (it['service_name'] ?? '').toString().toLowerCase().trim();
+        final sId = (it['service_id'] ?? '').toString().toLowerCase().trim();
+        if (sName != 'propina' && sId != 'propina') continue;
+        var bName = (it['barber_name'] ?? '').toString();
+        if (bName.isEmpty) bName = (tr['barber_name'] ?? '').toString();
+        if (bName != barberName) continue;
+        DateTime fecha;
+        try {
+          fecha = DateTime.parse((tr['created_at'] ?? '').toString());
+        } catch (_) {
+          fecha = _selectedDate;
+        }
+        final folioRaw = (tr['folio'] ?? '').toString().trim();
+        final String folio;
+        if (folioRaw.isNotEmpty) {
+          folio = folioRaw;
+        } else {
+          final rawId = (tr['id'] ?? '').toString();
+          folio = rawId.length > 6 ? rawId.substring(rawId.length - 6).toUpperCase() : rawId.toUpperCase();
+        }
+        rows.add({
+          'fecha': fecha,
+          'folio': folio,
+          'metodo': (tr['payment_method'] ?? 'cash').toString(),
+          'monto': ((it['price_at_moment'] as num?)?.toDouble() ?? 0) * ((it['quantity'] as num?)?.toInt() ?? 1),
+        });
+      }
+    }
+    rows.sort((a, b) {
+      final c = (a['fecha'] as DateTime).compareTo(b['fecha'] as DateTime);
+      if (c != 0) return c;
+      final fa = int.tryParse(a['folio'].toString()) ?? 0;
+      final fb = int.tryParse(b['folio'].toString()) ?? 0;
+      return fa.compareTo(fb);
+    });
+    return rows;
+  }
+
   void _showBarberDetail(String barberName) {
     final rows = _barberSalesRows(barberName);
     final total = rows.fold(0.0, (s, r) => s + ((r['monto'] as num).toDouble()));
+    final tipsRows = _barberTipsRows(barberName);
+    final tipsTotal = tipsRows.fold(0.0, (s, r) => s + ((r['monto'] as num).toDouble()));
     final prodCom = _barberProductCommissions[barberName] ?? 0;
     final servCom = _barberServiceCommissions[barberName] ?? 0;
     showDialog(
@@ -578,10 +651,28 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       ]),
                     )),
               const Divider(color: Colors.white10),
-              _cuadRowDark('Total ventas:', SettingsService.formatCurrency(total)),
+              _cuadRowDark('Total ventas (sin propina):', SettingsService.formatCurrency(total)),
+              const SizedBox(height: 8),
+              const Text('Propinas (100% del barbero, no es comisión)', style: TextStyle(color: Color(0xFFFBBF24), fontWeight: FontWeight.bold, fontSize: 12)),
+              const SizedBox(height: 6),
+              if (tipsRows.isEmpty)
+                const Padding(padding: EdgeInsets.symmetric(vertical: 4), child: Text('Sin propinas este día.', style: TextStyle(color: Colors.white54, fontSize: 12)))
+              else
+                ...tipsRows.map((r) => Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      child: Row(children: [
+                        Expanded(flex: 3, child: Text(DateFormat('dd/MM/yyyy HH:mm').format(r['fecha'] as DateTime), style: const TextStyle(color: Colors.white, fontSize: 11))),
+                        Expanded(flex: 2, child: Text(r['folio'].toString(), style: const TextStyle(color: Colors.white70, fontSize: 11))),
+                        Expanded(flex: 3, child: Text(_formatPaymentMethod(r['metodo'].toString()), style: const TextStyle(color: Colors.white70, fontSize: 11))),
+                        Expanded(flex: 2, child: Text(SettingsService.formatCurrency((r['monto'] as num).toDouble()), textAlign: TextAlign.right, style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 11, fontWeight: FontWeight.bold))),
+                      ]),
+                    )),
+              const Divider(color: Colors.white10),
+              _cuadRowDark('Total propinas:', SettingsService.formatCurrency(tipsTotal)),
               _cuadRowDark('Com. Servicios (50%):', SettingsService.formatCurrency(servCom)),
               _cuadRowDark('Com. Productos (\$ fijo):', SettingsService.formatCurrency(prodCom)),
               _cuadRowDark('Comisión total barbero:', SettingsService.formatCurrency(servCom + prodCom)),
+              _cuadRowDark('Total a pagar al barbero (Comisión + Propinas):', SettingsService.formatCurrency(servCom + prodCom + tipsTotal)),
               const SizedBox(height: 14),
               SizedBox(
                 width: double.infinity,
@@ -609,6 +700,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   Future<void> _printBarberDetail(String barberName, List<Map<String, dynamic>> rows) async {
     final total = rows.fold(0.0, (s, r) => s + ((r['monto'] as num).toDouble()));
+    final tipsRows = _barberTipsRows(barberName);
+    final tipsTotal = tipsRows.fold(0.0, (s, r) => s + ((r['monto'] as num).toDouble()));
     final prodCom = _barberProductCommissions[barberName] ?? 0;
     final servCom = _barberServiceCommissions[barberName] ?? 0;
     final pdf = pw.Document();
@@ -637,10 +730,24 @@ class _ReportsScreenState extends State<ReportsScreen> {
               ]),
             )),
         pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Total ventas:', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(total), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold))]),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Total ventas (sin propina):', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(total), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold))]),
+        pw.Text('PROPINAS (100% barbero)', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+        if (tipsRows.isEmpty) pw.Text('Sin propinas este dia.', style: const pw.TextStyle(fontSize: 9)),
+        ...tipsRows.map((r) => pw.Padding(
+              padding: const pw.EdgeInsets.symmetric(vertical: 2),
+              child: pw.Row(children: [
+                pw.Expanded(flex: 3, child: pw.Text(DateFormat('dd/MM HH:mm').format(r['fecha'] as DateTime), style: const pw.TextStyle(fontSize: 9))),
+                pw.Expanded(flex: 2, child: pw.Text(r['folio'].toString(), style: const pw.TextStyle(fontSize: 9))),
+                pw.Expanded(flex: 3, child: pw.Text(_formatPaymentMethod(r['metodo'].toString()), style: const pw.TextStyle(fontSize: 9))),
+                pw.Expanded(flex: 2, child: pw.Text(SettingsService.formatCurrency((r['monto'] as num).toDouble()), textAlign: pw.TextAlign.right, style: const pw.TextStyle(fontSize: 9))),
+              ]),
+            )),
+        pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Total propinas:', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(tipsTotal), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold))]),
         pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Com. Servicios (50%):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(servCom), style: const pw.TextStyle(fontSize: 10))]),
         pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Com. Productos (\$ fijo):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(prodCom), style: const pw.TextStyle(fontSize: 10))]),
         pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Comision total:', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(servCom + prodCom), style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold))]),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Total a pagar (Comision + Propinas):', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(servCom + prodCom + tipsTotal), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold))]),
         pw.SizedBox(height: 6 * PdfPageFormat.mm),
         pw.Row(children: [pw.Expanded(child: pw.Column(children: [pw.Divider(), pw.Text('Firma Cajero', style: const pw.TextStyle(fontSize: 9), textAlign: pw.TextAlign.center)])), pw.SizedBox(width: 4 * PdfPageFormat.mm), pw.Expanded(child: pw.Column(children: [pw.Divider(), pw.Text('Firma Admin', style: const pw.TextStyle(fontSize: 9), textAlign: pw.TextAlign.center)]))]),
       ]),
@@ -663,6 +770,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
         pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Fecha:', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(DateFormat('dd/MM/yyyy HH:mm').format(_selectedDate), style: const pw.TextStyle(fontSize: 10))]),
         pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Ventas:', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text('$_dayTransactions ventas', style: const pw.TextStyle(fontSize: 10))]),
         pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Total del día:', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(_dayTotal), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold))]),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Propinas del día (incluidas en total):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_totalTipsDay), style: const pw.TextStyle(fontSize: 10))]),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Ventas sin propina:', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_dayTotal - _totalTipsDay), style: const pw.TextStyle(fontSize: 10))]),
         if (_anuladasCount > 0) pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Anuladas (no cuentan):', style: const pw.TextStyle(fontSize: 10)), pw.Text('$_anuladasCount - ${SettingsService.formatCurrency(_anuladasTotal)}', style: const pw.TextStyle(fontSize: 10))]),
         if (_movimientos.isNotEmpty) ...[
           pw.Text('MOVIMIENTOS DE CAJA', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
@@ -680,11 +789,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ..._barberTotals.entries.map((e) {
           final prodCom = _barberProductCommissions[e.key] ?? 0;
           final servCom = _barberServiceCommissions[e.key] ?? 0;
-          return pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('${e.key}  •  Com. Prod. ${SettingsService.formatCurrency(prodCom)}  •  Com. Serv. ${SettingsService.formatCurrency(servCom)}', style: const pw.TextStyle(fontSize: 9)), pw.Text(SettingsService.formatCurrency(e.value), style: const pw.TextStyle(fontSize: 10))]);
+          final tips = _barberTips[e.key] ?? 0;
+          return pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('${e.key}  •  Propinas ${SettingsService.formatCurrency(tips)}  •  Com. Prod. ${SettingsService.formatCurrency(prodCom)}  •  Com. Serv. ${SettingsService.formatCurrency(servCom)}', style: const pw.TextStyle(fontSize: 9)), pw.Text(SettingsService.formatCurrency(e.value), style: const pw.TextStyle(fontSize: 10))]);
         }),
         pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Comisiones Servicios (50%):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_totalServiceCommissions), style: const pw.TextStyle(fontSize: 10))]),
         pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Comisiones Productos (\$ fijo):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_totalProductCommissions), style: const pw.TextStyle(fontSize: 10))]),
         pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Comisiones del día (total):', style: const pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(_totalCommissionsDay), style: const pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold))]),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Propinas del día (100% barbero):', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_totalTipsDay), style: const pw.TextStyle(fontSize: 10))]),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Total a pagar a barberos (Comisiones + Propinas):', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)), pw.Text(SettingsService.formatCurrency(_totalCommissionsDay + _totalTipsDay), style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold))]),
         pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('Vuelto:', style: const pw.TextStyle(fontSize: 10)), pw.Text(SettingsService.formatCurrency(_totalChange), style: const pw.TextStyle(fontSize: 10))]),
         pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
         pw.Text('CUADRATURA', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
@@ -817,6 +929,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 else
                   ..._barberTotals.entries.map((entry) {
                     final prodCom = _barberProductCommissions[entry.key] ?? 0;
+                    final tips = _barberTips[entry.key] ?? 0;
                     return Container(
                       margin: const EdgeInsets.only(bottom: 10),
                       decoration: BoxDecoration(color: const Color(0xFF141414), borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white.withOpacity(0.05)), boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 10, offset: const Offset(0, 4))]),
@@ -832,6 +945,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                               const SizedBox(width: 12),
                               Expanded(child: Text(entry.key, style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white, fontSize: 14))),
                               Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), decoration: BoxDecoration(color: const Color(0xFFF59E0B).withOpacity(0.12), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFF59E0B).withOpacity(0.3))), child: Text('Com. Prod.: ${SettingsService.formatCurrency(prodCom)}', style: const TextStyle(color: Color(0xFFF59E0B), fontSize: 11, fontWeight: FontWeight.bold))),
+                              if (tips > 0) const SizedBox(width: 8),
+                              if (tips > 0) Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), decoration: BoxDecoration(color: const Color(0xFFFBBF24).withOpacity(0.12), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFFBBF24).withOpacity(0.3))), child: Text('Propinas: ${SettingsService.formatCurrency(tips)}', style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 11, fontWeight: FontWeight.bold))),
                               const SizedBox(width: 10),
                               Text(SettingsService.formatCurrency(entry.value), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF10B981))),
                             ]),
