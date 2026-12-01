@@ -100,12 +100,17 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
         final _sName = (item['service_name'] ?? '').toString().toLowerCase().trim();
         final _sId = (item['service_id'] ?? '').toString().toLowerCase().trim();
         if (_sName == 'propina' || _sId == 'propina') continue;
+        final itemType = (item['item_type'] ?? 'service').toString().toLowerCase().trim();
+        final isProduct = itemType == 'product';
+        // FIX DESCONOCIDO: venta de producto sin barbero (mostrador, $9.000 en tu captura) NO es comisión.
+        // El POS viejo guardaba barber_id = null y commission = 0. Si lo dejamos pasar, crea una tarjeta "Desconocido" con $0 a pagar.
+        // Se salta completo: esa venta queda en Ventas / Reportes para la tienda, no en Comisiones.
+        final _rawBarberId = item['barber_id'];
+        if (isProduct && (_rawBarberId == null || _rawBarberId.toString().trim().isEmpty || _rawBarberId.toString().trim().toLowerCase() == 'unknown')) continue;
         final barberId = item['barber_id'] ?? 'unknown';
         final barberName = item['barber_name'] ?? 'Desconocido';
         final price = (item['price_at_moment'] as num?)?.toDouble() ?? 0.0;
         final quantity = (item['quantity'] as num?)?.toInt() ?? 1;
-        final itemType = (item['item_type'] ?? 'service').toString().toLowerCase().trim();
-        final isProduct = itemType == 'product';
         final storedCommission = (item['commission_earned'] as num?)?.toDouble() ?? 0.0;
         double commission;
         if (isProduct) {
@@ -144,6 +149,8 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
           barberMap[barberId]!['commission_services'] = (barberMap[barberId]!['commission_services'] as double) + commission;
         }
       }
+      // Seguridad extra: nunca mostrar tarjeta "Desconocido" / unknown, aunque sea servicio sin barbero.
+      barberMap.removeWhere((k, v) => k.toString().trim().isEmpty || k.toString().trim().toLowerCase() == 'unknown' || (v['barber_name'] ?? '').toString().trim() == 'Desconocido');
       final commissions = barberMap.values.toList();
       commissions.sort((a, b) => (b['total_commission'] as double).compareTo(a['total_commission'] as double));
       final totalCommissions = commissions.fold(0.0, (sum, c) => sum + (c['total_commission'] as double));
