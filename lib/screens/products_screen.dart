@@ -53,6 +53,9 @@ class _ProductsScreenState extends State<ProductsScreen> {
     final priceController = TextEditingController(text: product?.price.toString() ?? '');
     final stockController = TextEditingController(text: product?.stock.toString() ?? '');
     final minStockController = TextEditingController(text: product?.minStock.toString() ?? '');
+    // COMISION PRODUCTO EN $: monto fijo en pesos que gana el barbero por cada unidad vendida. 0 = sin comisión.
+    // Ej: Pomada precio 10.000, comisión 2.000 -> si vende 3, comisión 6.000. Igual para todos los barberos.
+    final commissionController = TextEditingController(text: ((product as dynamic).commissionAmount ?? 0).toStringAsFixed(0));
 
     showDialog(context: context, builder: (context) => AlertDialog(
       backgroundColor: const Color(0xFF141414),
@@ -73,6 +76,10 @@ class _ProductsScreenState extends State<ProductsScreen> {
         const SizedBox(height: 14),
         _fieldLabel('⚠️', 'Stock Minimo Alerta', false),
         TextField(controller: minStockController, style: const TextStyle(color: Colors.white, fontSize: 14), decoration: _dec('Stock minimo', '')),
+        const SizedBox(height: 14),
+        _fieldLabel('💸', 'Comisión Barbero (\$) por unidad', false),
+        TextField(controller: commissionController, keyboardType: TextInputType.number, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold), decoration: _dec('Ej: 2000 - 0 = sin comisión', '')),
+        const Padding(padding: EdgeInsets.only(top: 4, left: 4), child: Text('Monto fijo en \$ que gana el barbero por cada unidad vendida. No es %.', style: TextStyle(color: Colors.white38, fontSize: 11))),
       ])),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar', style: TextStyle(color: Colors.grey, fontSize: 13))),
@@ -85,6 +92,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
             ..price = double.tryParse(priceController.text) ?? 0.0
             ..stock = int.tryParse(stockController.text) ?? 0
             ..minStock = int.tryParse(minStockController.text) ?? 0
+            ..commissionAmount = double.tryParse(commissionController.text.replaceAll('.', '').replaceAll(',', '.')) ?? 0.0
             ..isActive = true;
           if (product == null) await _productRepo.createProduct(newProduct); else await _productRepo.updateProduct(newProduct);
           Navigator.pop(context);
@@ -118,8 +126,8 @@ class _ProductsScreenState extends State<ProductsScreen> {
             child: ListTile(
               contentPadding: const EdgeInsets.all(14), 
               leading: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: isLowStock ? Colors.red.withOpacity(0.15) : const Color(0xFFF59E0B).withOpacity(0.15), shape: BoxShape.circle, border: Border.all(color: isLowStock ? Colors.red.withOpacity(0.3) : const Color(0xFFF59E0B).withOpacity(0.3))), child: const Text('🛍️', style: TextStyle(fontSize: 18))), 
-              title: Text(product.name, style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 14)), 
-              subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [if (product.description != null && product.description!.isNotEmpty) Text(product.description!, style: const TextStyle(color: Colors.white54, fontSize: 12)), const SizedBox(height: 3), Text('💰 ${SettingsService.formatCurrency(product.price)}', style: const TextStyle(color: Color(0xFF10B981), fontWeight: FontWeight.bold, fontSize: 13)), const SizedBox(height: 2), Text('📦 Stock: ${product.stock} (min: ${product.minStock})', style: TextStyle(color: isLowStock ? Colors.redAccent : Colors.white38, fontSize: 11, fontWeight: FontWeight.w600))]), 
+              title: Text(product.name ?? '', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 14)), 
+              subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [if (product.description != null && product.description!.isNotEmpty) Text(product.description!, style: const TextStyle(color: Colors.white54, fontSize: 12)), const SizedBox(height: 3), Text('💰 ${SettingsService.formatCurrency(product.price)}', style: const TextStyle(color: Color(0xFF10B981), fontWeight: FontWeight.bold, fontSize: 13)), const SizedBox(height: 2), Text(((product as dynamic).commissionAmount ?? 0) > 0 ? '💸 Comisión barbero: ${SettingsService.formatCurrency(((product as dynamic).commissionAmount ?? 0))} por unidad' : '💸 Sin comisión barbero', style: TextStyle(color: ((product as dynamic).commissionAmount ?? 0) > 0 ? const Color(0xFFFBBF24) : Colors.white38, fontSize: 11, fontWeight: FontWeight.w600)), const SizedBox(height: 2), Text('📦 Stock: ${product.stock} (min: ${product.minStock})', style: TextStyle(color: isLowStock ? Colors.redAccent : Colors.white38, fontSize: 11, fontWeight: FontWeight.w600))]), 
               trailing: isAdmin ? Row(mainAxisSize: MainAxisSize.min, children: [
                 Container(decoration: BoxDecoration(color: Colors.white.withOpacity(0.05), borderRadius: BorderRadius.circular(10)), child: IconButton(icon: const Text('✏️', style: TextStyle(fontSize: 16)), onPressed: () => _showProductDialog(product: product))), 
                 const SizedBox(width: 6), 

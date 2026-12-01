@@ -309,8 +309,37 @@ class _PosScreenState extends State<PosScreen> with SingleTickerProviderStateMix
       return;
     }
 
+    // COMISION PRODUCTOS EN $ - Patricio: monto fijo en $ por unidad, igual para todos los barberos.
+    // Ej: Pomada 10.000, comisión 2.000 -> 1 unidad = 2.000, 3 unidades = 6.000.
+    // Se guarda en commissionEarned como TOTAL (por unidad x cantidad), no por unidad, para que Comisiones lo sume directo.
+    // Si el producto no tiene commissionAmount todavía (modelo viejo), queda en 0.
+    double commissionPerUnit = 0.0;
+    try {
+      final dyn = (product as dynamic).commissionAmount;
+      if (dyn is num) commissionPerUnit = dyn.toDouble();
+    } catch (_) { commissionPerUnit = 0.0; }
+
     setState(() {
-      if (idx>=0) _cart[idx].quantity++; else _cart.add(LocalTransactionItem()..type='product'..productId=product.remoteId??''..productName=product.name..priceAtMoment=product.price..quantity=1);
+      if (idx>=0) {
+        _cart[idx].quantity++;
+        // Recalcular TOTAL: comisión por unidad x cantidad nueva
+        _cart[idx].commissionEarned = commissionPerUnit * _cart[idx].quantity;
+        // Si ahora hay barbero seleccionado y el item no tenía, asignarlo para que la comisión tenga dueño
+        if (_cart[idx].barberId.isEmpty && _selectedBarber != null) {
+          _cart[idx].barberId = _selectedBarber!.remoteId ?? '';
+          _cart[idx].barberName = _selectedBarber!.name;
+        }
+      } else {
+        _cart.add(LocalTransactionItem()
+          ..type='product'
+          ..productId=product.remoteId??''
+          ..productName=(product.name ?? '')
+          ..priceAtMoment=product.price
+          ..quantity=1
+          ..barberId = _selectedBarber?.remoteId ?? ''
+          ..barberName = _selectedBarber?.name ?? ''
+          ..commissionEarned = commissionPerUnit * 1);
+      }
     });
     _snack('✅ ${product.name} agregado');
   }
@@ -365,6 +394,25 @@ class _PosScreenState extends State<PosScreen> with SingleTickerProviderStateMix
       // Se deja tal cual, Comisiones / Reportes ya hacen la correccion al total con la logica hibrida.
     }
         item.quantity = qty;
+        // COMISION PRODUCTOS EN $: si cambia la cantidad a mano, recalcular TOTAL = comisión por unidad x cantidad nueva.
+        // Ej: Pomada comisión 2.000, qty 1 -> 2.000, qty 3 -> 6.000.
+        if (item.type == 'product') {
+          double perUnit = 0.0;
+          try {
+            final prod = _products.firstWhere((p) => p.remoteId == item.productId, orElse: () => LocalProduct());
+            final dyn = (prod as dynamic).commissionAmount;
+            if (dyn is num) perUnit = dyn.toDouble();
+          } catch (_) {}
+          // Si no se encontró el producto en _products (ej: se borró), conservar la comisión por unidad anterior: total viejo / qty viejo
+          if (perUnit == 0.0 && oldQty > 0 && item.commissionEarned > 0) {
+            perUnit = item.commissionEarned / oldQty;
+          }
+          item.commissionEarned = perUnit * qty;
+          if (item.barberId.isEmpty && _selectedBarber != null) {
+            item.barberId = _selectedBarber!.remoteId ?? '';
+            item.barberName = _selectedBarber!.name;
+          }
+        }
       }
     });
   }
@@ -584,6 +632,32 @@ class _PosScreenState extends State<PosScreen> with SingleTickerProviderStateMix
       // Si hay servicios, _selectedBarber ya es obligatorio por _addServiceToCart, asi que este fallback casi nunca se usa.
       final _firstServiceBarber = transaction.items.firstWhere((e) => e.type == 'service' && e.barberName.isNotEmpty, orElse: () => LocalTransactionItem());
       final effectiveBarberHeader = _selectedBarber ?? ((_firstServiceBarber.barberName.isNotEmpty) ? (LocalBarber()..remoteId = _firstServiceBarber.barberId..name = _firstServiceBarber.barberName) : (LocalBarber()..name = ''));
+      // COMISION PRODUCTOS EN $: antes de guardar, asegurar que cada producto tenga barbero y comisión correcta.
+      // - Si el producto se agregó antes de elegir barbero y después se eligió uno (o hay servicio con barbero), se le asigna ese barbero.
+      // - Si es venta SOLO productos sin barbero, no hay a quién pagarle: comisión queda en 0, la venta va entera a la tienda.
+      // - Si tiene barbero, comisión TOTAL = comisión por unidad (de _products) x cantidad. Si no se encuentra el producto, se deja lo que ya trae el carrito.
+      for (final it in transaction.items) {
+        if (it.type == 'product') {
+          if (it.barberId.isEmpty) {
+            final fallback = _selectedBarber ?? ((_firstServiceBarber.barberName.isNotEmpty) ? (LocalBarber()..remoteId = _firstServiceBarber.barberId..name = _firstServiceBarber.barberName) : null);
+            if (fallback != null && (fallback.remoteId ?? '').isNotEmpty) {
+              it.barberId = fallback.remoteId ?? '';
+              it.barberName = fallback.name;
+            }
+          }
+          if (it.barberId.isEmpty) {
+            it.commissionEarned = 0;
+          } else {
+            try {
+              final prod = _products.firstWhere((p) => p.remoteId == it.productId, orElse: () => LocalProduct());
+              final dyn = (prod as dynamic).commissionAmount;
+              if (dyn is num && dyn.toDouble() > 0) {
+                it.commissionEarned = dyn.toDouble() * it.quantity;
+              }
+            } catch (_) {}
+          }
+        }
+      }
       final transResponse = await Supabase.instance.client.from('transactions').insert({'id': transaction.remoteId, 'folio': folioStr, 'cash_register_id': transaction.cashRegisterId, 'cashier_id': transaction.cashierId, 'cashier_name': transaction.cashierName, 'barber_id': effectiveBarberHeader.remoteId ?? '', 'barber_name': effectiveBarberHeader.name, 'client_name': (_selectedClient?.name.trim().isEmpty ?? true) ? 'Consumidor Final' : _selectedClient!.name.trim(), 'subtotal': transaction.subtotal, 'total': transaction.total, 'payment_method': transaction.paymentMethod, 'cash_received': cashReceived, 'change_amount': change, 'status': 'completed', 'created_at': DateTime.now().toIso8601String()}).select().single();
       final transactionId = transResponse['id'] as String;
       final itemsData = transaction.items.map((item)=>{'transaction_id': transactionId, 'item_type': item.type, 'service_id': item.type=='service'?item.serviceId:null, 'service_name': item.type=='service'?item.serviceName:null, 'product_id': item.type=='product'?item.productId:null, 'product_name': item.type=='product'?item.productName:null, 'barber_id': item.barberId.isNotEmpty?item.barberId:null, 'barber_name': item.barberName.isNotEmpty?item.barberName:null, 'price_at_moment': item.priceAtMoment, 'quantity': item.quantity, 'commission_earned': item.commissionEarned}).toList();
@@ -668,7 +742,7 @@ class _PosScreenState extends State<PosScreen> with SingleTickerProviderStateMix
     return InkWell(onTap: ()=>_addProductToCart(p), child: Container(decoration: BoxDecoration(color: const Color(0xFF141414), borderRadius: BorderRadius.circular(16), border: Border.all(color: isLow ? redColor : redColor.withOpacity(0.2))), child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: redColor.withOpacity(0.15), shape: BoxShape.circle), child: Icon(Icons.inventory_2_rounded, size: 16, color: redColor)), const Spacer(), Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), decoration: BoxDecoration(color: redColor.withOpacity(0.15), borderRadius: BorderRadius.circular(20)), child: Text(price, style: TextStyle(color: redColor, fontSize: 11, fontWeight: FontWeight.bold)))]),
       const SizedBox(height: 8),
-      Flexible(child: Text(p.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold, height: 1.05))),
+      Flexible(child: Text(p.name ?? '', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold, height: 1.05))),
       const SizedBox(height: 4),
       Text('Stock: ${p.stock}', style: TextStyle(color: isLow ? redColor : Colors.white38, fontSize: 10, fontWeight: FontWeight.w600)),
     ]))));

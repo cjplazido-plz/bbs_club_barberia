@@ -83,10 +83,11 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
     try {
       final startStr = _startDate.toIso8601String();
       final endStr = _endDate.add(const Duration(days: 1)).toIso8601String();
+      // COMISION PRODUCTOS EN $: ahora trae servicios Y productos. Antes solo servicios, por eso productos daban 0.
+      // Servicios = 50% del precio. Productos = monto fijo en $ por unidad que Patricio pone en Productos (commission_amount).
       final response = await Supabase.instance.client
           .from('transaction_items')
-          .select("barber_id, barber_name, price_at_moment, quantity, commission_earned, service_name, service_id, transactions!inner(created_at, status)")
-          .eq('item_type', 'service')
+          .select("barber_id, barber_name, price_at_moment, quantity, commission_earned, service_name, service_id, item_type, transactions!inner(created_at, status)")
           .gte('transactions.created_at', startStr)
           .lt('transactions.created_at', endStr)
           .eq('transactions.status', 'completed');
@@ -103,12 +104,19 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
         final barberName = item['barber_name'] ?? 'Desconocido';
         final price = (item['price_at_moment'] as num?)?.toDouble() ?? 0.0;
         final quantity = (item['quantity'] as num?)?.toInt() ?? 1;
-        // FIX CANTIDAD CORREGIDO: no multiplicar a ciegas.
-// En BD hay mezcla: 7 filas ya están en total (ej 2x=12000) y 1 fila está por unidad (2x=6000).
-// Solo se corrige la que está por unidad: si lo guardado es menor al total esperado (precio*qty*50%), se usa el esperado.
-    final storedCommission = (item['commission_earned'] as num?)?.toDouble() ?? 0.0;
-    final expectedTotal = price * quantity * 0.5;
-    final commission = (quantity > 1 && storedCommission < expectedTotal * 0.9) ? expectedTotal : storedCommission;
+        final itemType = (item['item_type'] ?? 'service').toString().toLowerCase().trim();
+        final isProduct = itemType == 'product';
+        final storedCommission = (item['commission_earned'] as num?)?.toDouble() ?? 0.0;
+        double commission;
+        if (isProduct) {
+          // PRODUCTO: comision fija en $ por unidad, ya guardada en commission_earned desde el POS. No se recalcula al 50%.
+          // Ventas viejas con 0 quedan en 0, no se les inventa comision retroactiva.
+          commission = storedCommission;
+        } else {
+          // SERVICIO: 50% - FIX CANTIDAD CORREGIDO.
+          final expectedTotal = price * quantity * 0.5;
+          commission = (quantity > 1 && storedCommission < expectedTotal * 0.9) ? expectedTotal : storedCommission;
+        }
         final totalItem = price * quantity;
         if (!barberMap.containsKey(barberId)) {
           barberMap[barberId] = {
@@ -117,11 +125,24 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
             'total_sales': 0.0,
             'total_commission': 0.0,
             'services_count': 0,
+            'products_count': 0,
+            'sales_services': 0.0,
+            'sales_products': 0.0,
+            'commission_services': 0.0,
+            'commission_products': 0.0,
           };
         }
         barberMap[barberId]!['total_sales'] = (barberMap[barberId]!['total_sales'] as double) + totalItem;
         barberMap[barberId]!['total_commission'] = (barberMap[barberId]!['total_commission'] as double) + commission;
-        barberMap[barberId]!['services_count'] = (barberMap[barberId]!['services_count'] as int) + quantity;
+        if (isProduct) {
+          barberMap[barberId]!['products_count'] = (barberMap[barberId]!['products_count'] as int) + quantity;
+          barberMap[barberId]!['sales_products'] = (barberMap[barberId]!['sales_products'] as double) + totalItem;
+          barberMap[barberId]!['commission_products'] = (barberMap[barberId]!['commission_products'] as double) + commission;
+        } else {
+          barberMap[barberId]!['services_count'] = (barberMap[barberId]!['services_count'] as int) + quantity;
+          barberMap[barberId]!['sales_services'] = (barberMap[barberId]!['sales_services'] as double) + totalItem;
+          barberMap[barberId]!['commission_services'] = (barberMap[barberId]!['commission_services'] as double) + commission;
+        }
       }
       final commissions = barberMap.values.toList();
       commissions.sort((a, b) => (b['total_commission'] as double).compareTo(a['total_commission'] as double));
@@ -311,7 +332,10 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
     final name = barber['barber_name'] as String;
     final sales = barber['total_sales'] as double;
     final commission = barber['total_commission'] as double;
-    final count = barber['services_count'] as int;
+    final count = (barber['services_count'] as int?) ?? 0;
+    final productsCount = (barber['products_count'] as int?) ?? 0;
+    final commissionServices = (barber['commission_services'] as double?) ?? 0.0;
+    final commissionProducts = (barber['commission_products'] as double?) ?? 0.0;
     final rate = sales > 0 ? (commission / sales * 100) : 0.0;
     final period = "${DateFormat('dd/MM/yyyy').format(_startDate)} - ${DateFormat('dd/MM/yyyy').format(_endDate)}";
     final folio = 'COM-${DateTime.now().millisecondsSinceEpoch}';
@@ -337,6 +361,9 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
             const SizedBox(height: 10),
             _comprobanteRow('Barbero:', name),
             _comprobanteRow('Servicios:', '$count servicios'),
+            _comprobanteRow('Productos:', '$productsCount productos'),
+            _comprobanteRow('Comisión Servicios (50%):', SettingsService.formatCurrency(commissionServices)),
+            _comprobanteRow('Comisión Productos (\$ fijo):', SettingsService.formatCurrency(commissionProducts)),
             _comprobanteRow('Ventas:', SettingsService.formatCurrency(sales)),
             _comprobanteRow('% Comisión:', '${rate.toStringAsFixed(1)}%'),
             const SizedBox(height: 10),
@@ -371,7 +398,10 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
     final name = barber['barber_name'] as String;
     final sales = barber['total_sales'] as double;
     final commission = barber['total_commission'] as double;
-    final count = barber['services_count'] as int;
+    final count = (barber['services_count'] as int?) ?? 0;
+    final productsCount = (barber['products_count'] as int?) ?? 0;
+    final commissionServices = (barber['commission_services'] as double?) ?? 0.0;
+    final commissionProducts = (barber['commission_products'] as double?) ?? 0.0;
     final rate = sales > 0 ? (commission / sales * 100) : 0.0;
     final pdf = pw.Document();
     pdf.addPage(pw.Page(
@@ -593,7 +623,10 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
     final barberName = barber['barber_name'] as String;
     final totalSales = barber['total_sales'] as double;
     final totalCommission = barber['total_commission'] as double;
-    final servicesCount = barber['services_count'] as int;
+    final servicesCount = (barber['services_count'] as int?) ?? 0;
+    final productsCount = (barber['products_count'] as int?) ?? 0;
+    final commissionServices = (barber['commission_services'] as double?) ?? 0.0;
+    final commissionProducts = (barber['commission_products'] as double?) ?? 0.0;
     final commissionRate = totalSales > 0 ? (totalCommission / totalSales * 100) : 0.0;
     
     final isPaid = _paidFolios.containsKey((barber['barber_id'] ?? '').toString());
@@ -622,7 +655,8 @@ class _CommissionsScreenState extends State<CommissionsScreen> {
           const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(barberName, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white)), 
-            Text('$servicesCount servicios realizados', style: const TextStyle(color: Colors.white54, fontSize: 11))
+            Text('$servicesCount servicios • $productsCount productos', style: const TextStyle(color: Colors.white54, fontSize: 11)),
+            if (productsCount > 0) Text('Servicios ${SettingsService.formatCurrency(commissionServices)} • Productos ${SettingsService.formatCurrency(commissionProducts)}', style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 11, fontWeight: FontWeight.w600))
           ])),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), 

@@ -14,7 +14,8 @@ class ProductRepository {
         ..price = (data['price'] as num?)?.toDouble() ?? 0.0
         ..stock = (data['stock'] as int?) ?? 0
         ..minStock = (data['min_stock'] as int?) ?? 0
-        ..isActive = data['is_active'] ?? true;
+        ..isActive = data['is_active'] ?? true
+        ..commissionAmount = (data['commission_amount'] as num?)?.toDouble() ?? 0.0;
     }).toList();
   }
 
@@ -32,7 +33,8 @@ class ProductRepository {
       ..price = (response['price'] as num?)?.toDouble() ?? 0.0
       ..stock = (response['stock'] as int?) ?? 0
       ..minStock = (response['min_stock'] as int?) ?? 0
-      ..isActive = response['is_active'] ?? true;
+      ..isActive = response['is_active'] ?? true
+      ..commissionAmount = (response['commission_amount'] as num?)?.toDouble() ?? 0.0;
   }
 
   Future<List<LocalProduct>> getLowStockProducts() async {
@@ -51,6 +53,7 @@ class ProductRepository {
       'stock': product.stock,
       'min_stock': product.minStock,
       'is_active': true,
+      'commission_amount': product.commissionAmount,
     });
     print('✅ Producto creado: ${product.name}');
     return product;
@@ -64,6 +67,7 @@ class ProductRepository {
           'price': product.price,
           'stock': product.stock,
           'min_stock': product.minStock,
+          'commission_amount': product.commissionAmount,
         })
         .eq('id', product.remoteId!);
     print('✅ Producto actualizado: ${product.name}');
