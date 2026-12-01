@@ -11,7 +11,8 @@ import 'package:printing/printing.dart';
 // Una propina es 100% del barbero, NO va al 50% de comisiones.
 // Fuente: transaction_items donde service_name == 'Propina' (o service_id == 'propina')
 // Pago: se guarda en tips_paid + cash_movements (salida 'Pago propina'), igual que comisiones.
-// FILTROS: Hoy / Esta Semana (Lunes a Domingo completo) / Este Mes (1 al ultimo dia). Sin Personalizado.
+// FILTROS IGUAL QUE COMISIONES: Hoy / Semana / Mes con SegmentedButton, Desde/Hasta con calendario.
+// Hoy = hoy, Semana = ultimos 7 dias, Mes = ultimos 30 dias. Sin chip Personalizado.
 class TipsScreen extends StatefulWidget {
   @override
   State<TipsScreen> createState() => _TipsScreenState();
@@ -150,30 +151,67 @@ class _TipsScreenState extends State<TipsScreen> {
     }
   }
 
-  // FILTROS ARREGLADOS: semana y mes son periodos COMPLETOS, no hasta hoy.
-  // Antes: Semana = Lunes hasta hoy (ej. 30/11-01/12), Mes = 1 hasta hoy (ej. 01/12-01/12).
-  // Ahora: Semana = Lunes 00:00 a Domingo 00:00, Mes = 1 a ultimo dia del mes.
-  // Sin Personalizado: Desde/Hasta son solo lectura, no se tocan.
-  void _setQuick(String key) {
+  // FILTROS IGUAL QUE COMISIONES - NO es Lunes-Domingo ni 1-31.
+  // Antes en Propinas: Semana = Lunes-Domingo (30/11-06/12), Mes = 1-31 (01/12-31/12) y Desde/Hasta no se podian tocar,
+  // por eso no filtraba como indica Comisiones.
+  // Ahora, igual que Comisiones: Hoy = hoy, Semana = ultimos 7 dias, Mes = ultimos 30 dias.
+  // Desde/Hasta se tocan y quedan en rango manual (borde dorado), igual que Comisiones. Sin chip Personalizado.
+  void _setQuickDate(String type) {
     final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
     setState(() {
-      _activeQuickFilter = key;
-      if (key == 'today') {
-        _startDate = today;
-        _endDate = today;
-      }
-      if (key == 'week') {
-        final monday = today.subtract(Duration(days: today.weekday - 1)); // Lunes 00:00
-        _startDate = monday;
-        _endDate = monday.add(const Duration(days: 6)); // Domingo
-      }
-      if (key == 'month') {
-        _startDate = DateTime(now.year, now.month, 1);
-        _endDate = DateTime(now.year, now.month + 1, 1).subtract(const Duration(days: 1)); // ultimo dia del mes
+      _activeQuickFilter = type;
+      if (type == 'today') {
+        _startDate = DateTime(now.year, now.month, now.day);
+        _endDate = now;
+      } else if (type == 'week') {
+        _startDate = now.subtract(const Duration(days: 7));
+        _startDate = DateTime(_startDate.year, _startDate.month, _startDate.day);
+        _endDate = now;
+      } else if (type == 'month') {
+        _startDate = now.subtract(const Duration(days: 30));
+        _startDate = DateTime(_startDate.year, _startDate.month, _startDate.day);
+        _endDate = now;
       }
     });
     _loadTips();
+  }
+
+  Future<void> _pickDate(bool isStart) async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: isStart ? _startDate : _endDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime.now().add(const Duration(days: 1)),
+      locale: const Locale('es'),
+      helpText: isStart ? 'Fecha inicio' : 'Fecha fin',
+      cancelText: 'Cancelar',
+      confirmText: 'ACEPTAR',
+      builder: (c, child) => Theme(
+        data: ThemeData.dark().copyWith(
+          colorScheme: const ColorScheme.dark(
+            primary: Color(0xFFD4AF37),
+            onPrimary: Colors.white,
+            surface: Color(0xFF141414),
+            onSurface: Colors.white,
+          ),
+          dialogBackgroundColor: const Color(0xFF0A0A0A),
+        ),
+        child: child!,
+      ),
+    );
+    if (picked != null) {
+      setState(() {
+        if (isStart) {
+          _startDate = picked;
+          if (_startDate.isAfter(_endDate)) _endDate = picked;
+        } else {
+          _endDate = picked;
+          if (_endDate.isBefore(_startDate)) _startDate = picked;
+        }
+        _activeQuickFilter = 'custom';
+      });
+      await _loadTips();
+    }
   }
 
   void _showComprobanteDialog(Map<String, dynamic> barber, {bool soloImprimir = false}) {
@@ -350,27 +388,56 @@ class _TipsScreenState extends State<TipsScreen> {
       backgroundColor: const Color(0xFF0A0A0A),
       appBar: AppBar(backgroundColor: const Color(0xFF0A0A0A), title: const Text('💰 Propinas Acumuladas', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), iconTheme: const IconThemeData(color: Colors.white), actions: [IconButton(icon: const Icon(Icons.print_rounded, color: Color(0xFFD4AF37)), tooltip: 'Imprimir Informe - según filtro', onPressed: _printInformeTicket), IconButton(icon: const Icon(Icons.refresh), onPressed: _loadTips)]),
       body: _isLoading ? const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37))) : SingleChildScrollView(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        // FILTROS - igual estilo que Comisiones / Avanzados
+        // FILTROS - MISMO FORMATO QUE COMISIONES: Filtros de Busqueda + Periodo de Analisis + SegmentedButton + Desde/Hasta tocables
         Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFF141414), borderRadius: BorderRadius.circular(14), border: Border.all(color: gold.withOpacity(0.3))), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Filtros', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
-          const SizedBox(height: 8),
-          Wrap(spacing: 8, children: [
-            _chip('Hoy', 'today'), _chip('Esta Semana', 'week'), _chip('Este Mes', 'month'),
-          ]),
-          const SizedBox(height: 10),
           Row(children: [
-            Expanded(child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(10)), child: Text('Desde: ${DateFormat('dd/MM/yyyy').format(_startDate)}', style: const TextStyle(color: Colors.white, fontSize: 12)))),
-            const SizedBox(width: 8),
-            Expanded(child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(10)), child: Text('Hasta: ${DateFormat('dd/MM/yyyy').format(_endDate)}', style: const TextStyle(color: Colors.white, fontSize: 12)))),
+            Container(padding: const EdgeInsets.all(6), decoration: BoxDecoration(color: const Color(0xFFD4AF37).withOpacity(0.15), borderRadius: BorderRadius.circular(8)), child: const Icon(Icons.tune_rounded, size: 16, color: Color(0xFFFBBF24))),
+            const SizedBox(width: 10),
+            const Text('Filtros de Búsqueda', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
           ]),
+          const SizedBox(height: 16),
+          Row(
+            children: const [
+              Icon(Icons.calendar_month_rounded, color: Color(0xFFFBBF24), size: 18),
+              SizedBox(width: 8),
+              Text('Período de Análisis', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+            ],
+          ),
           const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<String>(
+              showSelectedIcon: false,
+              style: ButtonStyle(
+                visualDensity: VisualDensity.compact,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                backgroundColor: WidgetStateProperty.resolveWith((states) => states.contains(WidgetState.selected) ? const Color(0xFFD4AF37) : Colors.transparent),
+                foregroundColor: WidgetStateProperty.resolveWith((states) => states.contains(WidgetState.selected) ? Colors.white : Colors.white54),
+                side: WidgetStateProperty.all(BorderSide(color: Colors.white.withOpacity(0.1))),
+              ),
+              segments: const [
+                ButtonSegment(value: 'today', label: Text('Hoy', style: TextStyle(fontSize: 11))),
+                ButtonSegment(value: 'week', label: Text('Semana', style: TextStyle(fontSize: 11))),
+                ButtonSegment(value: 'month', label: Text('Mes', style: TextStyle(fontSize: 11))),
+              ],
+              selected: {['today', 'week', 'month'].contains(_activeQuickFilter) ? _activeQuickFilter : 'today'},
+              onSelectionChanged: (Set<String> v) { _setQuickDate(v.first); },
+            ),
+          ),
+          const SizedBox(height: 12),
           Row(children: [
-            Expanded(child: Container(padding: const EdgeInsets.symmetric(horizontal: 10), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(10)), child: DropdownButton<String>(value: _selectedBarberId, isExpanded: true, dropdownColor: const Color(0xFF141414), underline: const SizedBox(), style: const TextStyle(color: Colors.white, fontSize: 12), items: [const DropdownMenuItem(value: 'all', child: Text('Todos los barberos'))] + _tipsPerBarber.map((b) => DropdownMenuItem(value: (b['barber_id'] ?? '').toString(), child: Text(b['barber_name']))).toList(), onChanged: (v) => setState(() => _selectedBarberId = v ?? 'all')))),
+            Expanded(child: InkWell(onTap: () => _pickDate(true), borderRadius: BorderRadius.circular(12), child: Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(12), border: Border.all(color: _activeQuickFilter == 'custom' ? const Color(0xFFD4AF37) : Colors.white.withOpacity(0.08))), child: Text('Desde: ${DateFormat('dd/MM/yyyy').format(_startDate)}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600))))),
             const SizedBox(width: 8),
-            Expanded(child: Container(padding: const EdgeInsets.symmetric(horizontal: 10), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(10)), child: DropdownButton<String>(value: _filterEstado, isExpanded: true, dropdownColor: const Color(0xFF141414), underline: const SizedBox(), style: const TextStyle(color: Colors.white, fontSize: 12), items: const [DropdownMenuItem(value: 'todos', child: Text('Todos')), DropdownMenuItem(value: 'pendiente', child: Text('Pendientes')), DropdownMenuItem(value: 'pagado', child: Text('Pagadas'))], onChanged: (v) => setState(() => _filterEstado = v ?? 'todos')))),
+            Expanded(child: InkWell(onTap: () => _pickDate(false), borderRadius: BorderRadius.circular(12), child: Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(12), border: Border.all(color: _activeQuickFilter == 'custom' ? const Color(0xFFD4AF37) : Colors.white.withOpacity(0.08))), child: Text('Hasta: ${DateFormat('dd/MM/yyyy').format(_endDate)}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600))))),
           ]),
-          const SizedBox(height: 8),
-          Text('Periodo: $period', style: const TextStyle(color: Colors.white54, fontSize: 11)),
+          const SizedBox(height: 16),
+          const Text('Filtrar por Barbero', style: TextStyle(color: Colors.white54, fontSize: 11)),
+          const SizedBox(height: 6),
+          Container(padding: const EdgeInsets.symmetric(horizontal: 10), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(10)), child: DropdownButton<String>(value: _selectedBarberId, isExpanded: true, dropdownColor: const Color(0xFF141414), underline: const SizedBox(), style: const TextStyle(color: Colors.white, fontSize: 12), items: [const DropdownMenuItem(value: 'all', child: Text('👥 Todos los barberos'))] + _tipsPerBarber.map((b) => DropdownMenuItem(value: (b['barber_id'] ?? '').toString(), child: Text(b['barber_name']))).toList(), onChanged: (v) => setState(() => _selectedBarberId = v ?? 'all'))),
+          const SizedBox(height: 10),
+          const Text('Estado', style: TextStyle(color: Colors.white54, fontSize: 11)),
+          const SizedBox(height: 6),
+          Container(padding: const EdgeInsets.symmetric(horizontal: 10), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(10)), child: DropdownButton<String>(value: _filterEstado, isExpanded: true, dropdownColor: const Color(0xFF141414), underline: const SizedBox(), style: const TextStyle(color: Colors.white, fontSize: 12), items: const [DropdownMenuItem(value: 'todos', child: Text('Todos')), DropdownMenuItem(value: 'pendiente', child: Text('Pendientes')), DropdownMenuItem(value: 'pagado', child: Text('Pagadas'))], onChanged: (v) => setState(() => _filterEstado = v ?? 'todos'))),
         ])),
         const SizedBox(height: 14),
         // TOTALES
@@ -407,11 +474,10 @@ class _TipsScreenState extends State<TipsScreen> {
         const SizedBox(height: 8),
         Container(decoration: BoxDecoration(color: const Color(0xFF141414), borderRadius: BorderRadius.circular(14)), child: _filteredDetail.isEmpty ? const Padding(padding: EdgeInsets.all(16), child: Text('Sin detalle en este filtro.', style: TextStyle(color: Colors.white54))) : Column(children: _filteredDetail.map((d) => ListTile(leading: CircleAvatar(backgroundColor: gold.withOpacity(0.15), child: Icon(Icons.monetization_on, color: gold, size: 16)), title: Text(d['barber_name'], style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)), subtitle: Text('Folio ${d['folio']} • ${d['created_at'].toString().isNotEmpty ? DateFormat('dd/MM/yyyy HH:mm').format(DateTime.tryParse(d['created_at'].toString()) ?? DateTime.now()) : ''}', style: const TextStyle(color: Colors.white54, fontSize: 11)), trailing: Text(SettingsService.formatCurrency(d['amount'] as double), style: TextStyle(color: gold, fontWeight: FontWeight.bold, fontSize: 13)))).toList())),
         const SizedBox(height: 12),
-        const Text('Tip: Para pagar semanal, elige Esta Semana (Lunes a Domingo) y paga por barbero. Si un barbero lo pide antes, elige Hoy y paga solo lo de hoy.', style: TextStyle(color: Colors.white38, fontSize: 11)),
+        const Text('Tip: Igual que Comisiones. Hoy = hoy, Semana = últimos 7 días, Mes = últimos 30 días. Si tocas Desde / Hasta eliges el rango que quieras.', style: TextStyle(color: Colors.white38, fontSize: 11)),
       ])),
     );
   }
 
-  Widget _chip(String label, String key) => ChoiceChip(label: Text(label, style: const TextStyle(fontSize: 11)), selected: _activeQuickFilter == key, selectedColor: const Color(0xFFD4AF37), backgroundColor: const Color(0xFF0A0A0A), labelStyle: TextStyle(color: _activeQuickFilter == key ? Colors.black : Colors.white), onSelected: (_) => _setQuick(key));
   Widget _totalCard(String label, String value, Color color) => Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFF141414), borderRadius: BorderRadius.circular(12), border: Border.all(color: color.withOpacity(0.3))), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(label, style: const TextStyle(color: Colors.white54, fontSize: 11)), const SizedBox(height: 4), Text(value, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 15))]));
 }
