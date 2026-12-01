@@ -113,23 +113,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  Future<void> _pickDateRange() async {
-    final picked = await showDateRangePicker(
+  // CALENDARIO TIPO PROPINAS: 2 calendarios chicos showDatePicker (Desde / Hasta), no el grande de pantalla completa.
+  Future<void> _pickDate(bool isStart) async {
+    final picked = await showDatePicker(
       context: context,
+      initialDate: isStart ? _selectedDateRange.start : _selectedDateRange.end,
       firstDate: DateTime(2023),
       lastDate: DateTime.now().add(const Duration(days: 1)),
-      initialDateRange: _selectedDateRange,
+      locale: const Locale('es'),
+      helpText: isStart ? 'Fecha inicio' : 'Fecha fin',
+      cancelText: 'Cancelar',
+      confirmText: 'ACEPTAR',
       builder: (c, child) => Theme(
         data: ThemeData.dark().copyWith(
-          colorScheme: const ColorScheme.dark(primary: Color(0xFFD4AF37), surface: Color(0xFF141414))
-        ), 
+          colorScheme: const ColorScheme.dark(primary: Color(0xFFD4AF37), surface: Color(0xFF141414), onSurface: Colors.white),
+          dialogBackgroundColor: const Color(0xFF0A0A0A),
+        ),
         child: child!
       ),
     );
     if (picked != null) {
       setState(() {
-        _selectedDateRange = picked;
-        _activeQuickFilter = 'custom'; 
+        var start = _selectedDateRange.start;
+        var end = _selectedDateRange.end;
+        if (isStart) {
+          start = picked;
+          if (start.isAfter(end)) end = picked;
+        } else {
+          end = picked;
+          if (end.isBefore(start)) start = picked;
+        }
+        _selectedDateRange = DateTimeRange(start: start, end: end);
+        _activeQuickFilter = 'custom';
       });
       _loadData();
     }
@@ -267,44 +282,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
           
           LayoutBuilder(
             builder: (context, constraints) {
-              final dateWidget = InkWell(
-                onTap: _pickDateRange,
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0A0A0A),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: _activeQuickFilter == 'custom' ? const Color(0xFFD4AF37) : Colors.white.withOpacity(0.08)),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.date_range_rounded, color: _activeQuickFilter == 'custom' ? const Color(0xFFD4AF37) : Colors.white38, size: 18),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: FittedBox(
-                          alignment: Alignment.centerLeft,
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            '${DateFormat('dd/MM/yyyy').format(_selectedDateRange.start)}  →  ${DateFormat('dd/MM/yyyy').format(_selectedDateRange.end)}',
-                            style: TextStyle(color: _activeQuickFilter == 'custom' ? Colors.white : Colors.white70, fontSize: 13, fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFD4AF37).withOpacity(0.15),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(_activeQuickFilter == 'custom' ? 'CAMBIAR' : 'EDITAR', style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 10, fontWeight: FontWeight.bold)),
-                      ),
-                    ],
-                  ),
-                ),
-              );
+              final dateWidget = Row(children: [
+                Expanded(child: InkWell(onTap: () => _pickDate(true), borderRadius: BorderRadius.circular(12), child: Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(12), border: Border.all(color: _activeQuickFilter == 'custom' ? const Color(0xFFD4AF37) : Colors.white.withOpacity(0.08))), child: Text('Desde: ${DateFormat('dd/MM/yyyy').format(_selectedDateRange.start)}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600))))),
+                const SizedBox(width: 8),
+                Expanded(child: InkWell(onTap: () => _pickDate(false), borderRadius: BorderRadius.circular(12), child: Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(12), border: Border.all(color: _activeQuickFilter == 'custom' ? const Color(0xFFD4AF37) : Colors.white.withOpacity(0.08))), child: Text('Hasta: ${DateFormat('dd/MM/yyyy').format(_selectedDateRange.end)}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600))))),
+              ]);
 
               final barberWidget = Container(
                 height: 44,

@@ -69,16 +69,30 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
     });
   }
 
-  Future<void> _pickDateRange() async {
-    final range = await showDateRangePicker(
+  // CALENDARIO TIPO PROPINAS: 2 calendarios chicos showDatePicker (Desde / Hasta), no el grande de pantalla completa.
+  Future<void> _pickDate(bool isStart) async {
+    final picked = await showDatePicker(
       context: context,
+      initialDate: isStart ? _startDate : _endDate,
       firstDate: DateTime(2023, 1, 1),
       lastDate: DateTime.now().add(const Duration(days: 1)),
-      initialDateRange: DateTimeRange(start: _startDate, end: _endDate),
-      builder: (ctx, child) => Theme(data: ThemeData.dark().copyWith(colorScheme: const ColorScheme.dark(primary: Color(0xFFD4AF37), surface: Color(0xFF141414))), child: child!),
+      locale: const Locale('es'),
+      helpText: isStart ? 'Fecha inicio' : 'Fecha fin',
+      cancelText: 'Cancelar',
+      confirmText: 'ACEPTAR',
+      builder: (ctx, child) => Theme(data: ThemeData.dark().copyWith(colorScheme: const ColorScheme.dark(primary: Color(0xFFD4AF37), surface: Color(0xFF141414), onSurface: Colors.white), dialogBackgroundColor: const Color(0xFF0A0A0A)), child: child!),
     );
-    if (range != null) {
-      setState(() { _startDate = range.start; _endDate = range.end; _selectedPeriod = 'custom'; });
+    if (picked != null) {
+      setState(() {
+        if (isStart) {
+          _startDate = picked;
+          if (_startDate.isAfter(_endDate)) _endDate = picked;
+        } else {
+          _endDate = picked;
+          if (_endDate.isBefore(_startDate)) _startDate = picked;
+        }
+        _selectedPeriod = 'custom';
+      });
       _loadReportData();
     }
   }
@@ -522,26 +536,11 @@ class _AdvancedReportsScreenState extends State<AdvancedReportsScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            InkWell(
-              onTap: _pickDateRange, 
-              borderRadius: BorderRadius.circular(12), 
-              child: Container(
-                width: double.infinity, 
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12), 
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0A0A0A), 
-                  borderRadius: BorderRadius.circular(12), 
-                  border: Border.all(color: _selectedPeriod=='custom'? const Color(0xFFD4AF37): Colors.white.withOpacity(0.08))
-                ), 
-                child: Row(children: [
-                  Icon(Icons.date_range_rounded, color: _selectedPeriod=='custom'? const Color(0xFFD4AF37): Colors.white38, size: 18),
-                  const SizedBox(width: 10),
-                  Expanded(child: FittedBox(alignment: Alignment.centerLeft, fit: BoxFit.scaleDown, child: Text('${DateFormat('dd/MM/yyyy').format(_startDate)}  →  ${DateFormat('dd/MM/yyyy').format(_endDate)}', style: TextStyle(color: _selectedPeriod=='custom'? Colors.white: Colors.white70, fontSize: 13, fontWeight: FontWeight.w600)))),
-                  const SizedBox(width: 8),
-                  Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), decoration: BoxDecoration(color: const Color(0xFFD4AF37).withOpacity(0.15), borderRadius: BorderRadius.circular(8)), child: Text(_selectedPeriod=='custom'? 'CAMBIAR':'EDITAR', style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 10, fontWeight: FontWeight.bold))),
-                ])
-              )
-            ),
+            Row(children: [
+              Expanded(child: InkWell(onTap: () => _pickDate(true), borderRadius: BorderRadius.circular(12), child: Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(12), border: Border.all(color: _selectedPeriod=='custom'? const Color(0xFFD4AF37): Colors.white.withOpacity(0.08))), child: Text('Desde: ${DateFormat('dd/MM/yyyy').format(_startDate)}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600))))),
+              const SizedBox(width: 8),
+              Expanded(child: InkWell(onTap: () => _pickDate(false), borderRadius: BorderRadius.circular(12), child: Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(12), border: Border.all(color: _selectedPeriod=='custom'? const Color(0xFFD4AF37): Colors.white.withOpacity(0.08))), child: Text('Hasta: ${DateFormat('dd/MM/yyyy').format(_endDate)}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600))))),
+            ]),
           ])
         ),
         const SizedBox(height: 16),

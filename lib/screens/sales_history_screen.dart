@@ -131,19 +131,29 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with TickerProv
     _loadTransactions();
   }
 
-  Future<void> _selectDateRange() async {
-    final picked = await showDateRangePicker(
-      context: context, 
-      firstDate: DateTime(2023), 
-      lastDate: DateTime.now().add(const Duration(days: 1)), 
-      initialDateRange: DateTimeRange(start: _startDate, end: _endDate), 
-      builder: (c, child) => Theme(data: ThemeData.dark().copyWith(colorScheme: const ColorScheme.dark(primary: Color(0xFFD4AF37))), child: child!)
+  // CALENDARIO TIPO PROPINAS: 2 calendarios chicos showDatePicker (Desde / Hasta), no el grande de pantalla completa.
+  Future<void> _pickDate(bool isStart) async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: isStart ? _startDate : _endDate,
+      firstDate: DateTime(2023),
+      lastDate: DateTime.now().add(const Duration(days: 1)),
+      locale: const Locale('es'),
+      helpText: isStart ? 'Fecha inicio' : 'Fecha fin',
+      cancelText: 'Cancelar',
+      confirmText: 'ACEPTAR',
+      builder: (c, child) => Theme(data: ThemeData.dark().copyWith(colorScheme: const ColorScheme.dark(primary: Color(0xFFD4AF37), surface: Color(0xFF141414), onSurface: Colors.white), dialogBackgroundColor: const Color(0xFF0A0A0A)), child: child!),
     );
     if (picked != null) {
-      setState(() { 
-        _startDate = picked.start; 
-        _endDate = picked.end; 
-        _activeQuickFilter = 'custom'; 
+      setState(() {
+        if (isStart) {
+          _startDate = picked;
+          if (_startDate.isAfter(_endDate)) _endDate = picked;
+        } else {
+          _endDate = picked;
+          if (_endDate.isBefore(_startDate)) _startDate = picked;
+        }
+        _activeQuickFilter = 'custom';
       });
       await _loadTransactions();
     }
@@ -443,7 +453,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with TickerProv
         elevation: 0,
         actions: [
           IconButton(icon: const Icon(Icons.refresh_rounded, color: Colors.white70, size: 20), onPressed: _loadTransactions),
-          IconButton(icon: const Icon(Icons.calendar_month_rounded, color: Colors.white70, size: 20), onPressed: _selectDateRange),
+          IconButton(icon: const Icon(Icons.calendar_month_rounded, color: Colors.white70, size: 20), onPressed: () => _pickDate(true)),
         ],
       ),
       body: _isLoading 
@@ -493,26 +503,11 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with TickerProv
                       ),
                     ),
                     const SizedBox(height: 12),
-                    InkWell(
-                      onTap: _selectDateRange,
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF0A0A0A),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: _activeQuickFilter == 'custom' ? const Color(0xFFD4AF37) : Colors.white.withOpacity(0.08)),
-                        ),
-                        child: Row(children: [
-                          Icon(Icons.date_range_rounded, color: _activeQuickFilter == 'custom' ? const Color(0xFFD4AF37) : Colors.white38, size: 18),
-                          const SizedBox(width: 10),
-                          Expanded(child: FittedBox(alignment: Alignment.centerLeft, fit: BoxFit.scaleDown, child: Text('${DateFormat('dd/MM/yyyy').format(_startDate)}  →  ${DateFormat('dd/MM/yyyy').format(_endDate)}', style: TextStyle(color: _activeQuickFilter == 'custom' ? Colors.white : Colors.white70, fontSize: 13, fontWeight: FontWeight.w600)))),
-                          const SizedBox(width: 8),
-                          Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), decoration: BoxDecoration(color: const Color(0xFFD4AF37).withOpacity(0.15), borderRadius: BorderRadius.circular(8)), child: Text(_activeQuickFilter == 'custom' ? 'CAMBIAR' : 'EDITAR', style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 10, fontWeight: FontWeight.bold))),
-                        ]),
-                      ),
-                    ),
+                    Row(children: [
+                      Expanded(child: InkWell(onTap: () => _pickDate(true), borderRadius: BorderRadius.circular(12), child: Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(12), border: Border.all(color: _activeQuickFilter == 'custom' ? const Color(0xFFD4AF37) : Colors.white.withOpacity(0.08))), child: Text('Desde: ${DateFormat('dd/MM/yyyy').format(_startDate)}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600))))),
+                      const SizedBox(width: 8),
+                      Expanded(child: InkWell(onTap: () => _pickDate(false), borderRadius: BorderRadius.circular(12), child: Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12), decoration: BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(12), border: Border.all(color: _activeQuickFilter == 'custom' ? const Color(0xFFD4AF37) : Colors.white.withOpacity(0.08))), child: Text('Hasta: ${DateFormat('dd/MM/yyyy').format(_endDate)}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600))))),
+                    ]),
                   ]),
                 ),
               ),
